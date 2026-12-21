@@ -59,6 +59,17 @@ hyprposture quit
 Only one program can use the webcam at a time, so pause hyprposture before a
 video call.
 
+### Tray icon
+
+hyprposture shows a head-and-shoulders icon in any StatusNotifierItem tray
+(Waybar, Quickshell, …). It is light when your posture is good, red while you
+slouch, amber when it needs calibrating or has no camera, and dim when paused
+or you are away.
+
+- Left click: pause / resume
+- Middle click: calibrate
+- Right click: menu (pause, calibrate, edit settings, quit)
+
 ### Hyprland
 
 ```ini

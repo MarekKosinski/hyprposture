@@ -28,6 +28,7 @@ from hyprposture.config import (
 )
 from hyprposture.judge import SLOUCHING, Judge, Verdict
 from hyprposture.metrics import Posture, typical
+from hyprposture.tray import Tray
 
 from gi.repository import GLib  # noqa: E402
 
@@ -64,6 +65,7 @@ class Daemon:
         self._previous_watcher: Watcher | None = None
         self._calibration: dict | None = None
         self._subscribers: list[queue.Queue] = []
+        self._tray: Tray | None = None
         self._lock = threading.Lock()
 
     # -- lifecycle ---------------------------------------------------------
@@ -73,6 +75,10 @@ class Daemon:
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._quit)
         GLib.timeout_add_seconds(2, self._reload_config_if_changed)
+        try:
+            self._tray = Tray(self._on_tray_action, self.config.glow.color)
+        except GLib.Error as error:
+            log.warning("no tray icon: %s", error.message)
         self._start_watching()
         if self.judge.baseline is None:
             notify("Not calibrated yet. Sit upright and run: hyprposture calibrate")
@@ -137,6 +143,13 @@ class Daemon:
         elif command == "quit":
             GLib.idle_add(self._quit)
         return self.snapshot()
+
+    def _on_tray_action(self, action: str) -> None:
+        if action == "settings":
+            subprocess.Popen(["xdg-open", str(config_path())],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            self.handle(action)
 
     def _set_paused(self, paused: bool) -> None:
         if paused == self.paused:
@@ -203,6 +216,8 @@ class Daemon:
         self.config = new
         self.judge.limits, self.judge.timing = new.limits, new.timing
         self.glow.style = new.glow
+        if self._tray:
+            self._tray.warning_color = new.glow.color
         if camera_changed and not self.paused:
             self._stop_watching()
             self._start_watching()
@@ -244,10 +259,10 @@ class Daemon:
                 self._subscribers.remove(q)
 
     def _publish(self) -> None:
+        snapshot = self.snapshot()
+        if self._tray:
+            self._tray.set_state(snapshot["state"])
         with self._lock:
-            if not self._subscribers:
-                return
-            snapshot = self.snapshot()
             for q in self._subscribers:
                 try:
                     q.put_nowait(snapshot)
