@@ -1,0 +1,126 @@
+"""Webcam capture and pose estimation, on a background thread."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Callable
+
+from hyprposture.config import model_dir
+from hyprposture.metrics import Posture, measure
+
+log = logging.getLogger(__name__)
+
+MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+    "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
+)
+_RETRY_SECONDS = 5.0
+
+
+def model_path() -> Path:
+    """Path of the pose model, downloading it (about 6 MB) on first use."""
+    path = model_dir() / "pose_landmarker_lite.task"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        log.info("downloading pose model to %s", path)
+        partial = path.with_suffix(".part")
+        urllib.request.urlretrieve(MODEL_URL, partial)
+        partial.replace(path)
+    return path
+
+
+class Watcher(threading.Thread):
+    """Reads the webcam and reports a posture measurement several times a second.
+
+    `on_sample(posture_or_None, monotonic_time)` and `on_status(text)` are
+    called from this thread. The camera is released when the watcher stops;
+    pass the previous watcher as `after` to wait for that before opening it.
+    """
+
+    def __init__(
+        self,
+        device: str,
+        fps: float,
+        on_sample: Callable[[Posture | None, float], None],
+        on_status: Callable[[str], None],
+        after: threading.Thread | None = None,
+    ) -> None:
+        super().__init__(name="hyprposture-camera", daemon=True)
+        self.device = device
+        self.fps = fps
+        self._on_sample = on_sample
+        self._on_status = on_status
+        self._after = after
+        self._halt = threading.Event()
+
+    def stop(self) -> None:
+        self._halt.set()
+
+    def run(self) -> None:
+        if self._after is not None:
+            # A previous watcher may still be letting go of the camera.
+            self._after.join(10)
+            self._after = None
+        capture = None
+        try:
+            import cv2
+            import mediapipe as mp
+
+            landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(
+                mp.tasks.vision.PoseLandmarkerOptions(
+                    base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path())),
+                    running_mode=mp.tasks.vision.RunningMode.VIDEO,
+                    num_poses=1,
+                )
+            )
+        except Exception as error:  # missing model, no network, broken install
+            log.exception("could not start pose estimation")
+            self._on_status(f"error: {error}")
+            return
+
+        last_stamp = 0
+        try:
+            while not self._halt.is_set():
+                started = time.monotonic()
+                if capture is None:
+                    capture = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
+                    if not capture.isOpened():
+                        capture.release()
+                        capture = None
+                        self._on_status(f"cannot open {self.device} (missing or in use)")
+                        self._on_sample(None, started)
+                        self._halt.wait(_RETRY_SECONDS)
+                        continue
+                    capture.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+                    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+                    capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    self._on_status("watching")
+
+                ok, frame = capture.read()
+                if not ok:
+                    capture.release()
+                    capture = None
+                    continue
+
+                height, width = frame.shape[:2]
+                image = mp.Image(
+                    image_format=mp.ImageFormat.SRGB,
+                    data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                )
+                stamp = max(int(started * 1000), last_stamp + 1)
+                last_stamp = stamp
+                result = landmarker.detect_for_video(image, stamp)
+                posture = None
+                if result.pose_landmarks:
+                    posture = measure(result.pose_landmarks[0], width, height)
+                self._on_sample(posture, started)
+
+                self._halt.wait(max(0.0, 1.0 / self.fps - (time.monotonic() - started)))
+        finally:
+            if capture is not None:
+                capture.release()
+            landmarker.close()

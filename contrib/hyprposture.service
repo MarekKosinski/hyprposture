@@ -1,0 +1,15 @@
+# Optional systemd user unit, as an alternative to exec-once in hyprland.conf.
+#   cp contrib/hyprposture.service ~/.config/systemd/user/
+#   systemctl --user enable --now hyprposture
+[Unit]
+Description=hyprposture posture reminder
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/hyprposture
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

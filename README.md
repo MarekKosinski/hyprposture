@@ -1,0 +1,134 @@
+# hyprposture
+
+A posture reminder for Hyprland. It watches you through the webcam and puts a
+soft glow around the screen edges when you have been slouching for a few
+seconds. The glow fades as soon as you sit up.
+
+Everything runs locally. No image ever leaves your machine or is written to
+disk.
+
+## How it detects slouching
+
+Most webcam posture tools track where your nose is in the camera image. That
+breaks whenever you move the chair, shift sideways or nudge the camera.
+
+hyprposture measures your head against your own shoulders instead:
+
+| Check | What is measured | What it catches |
+|---|---|---|
+| `neck_drop` | Head height above the shoulder line, in shoulder widths | Rounded back, head sinking or craning forward |
+| `lean_in` | Face width relative to shoulder width | Head pushed towards the screen |
+| `tilt` | Angle of the shoulder line | Leaning on one elbow, slumping sideways |
+
+Because these are ratios of your own body, they stay the same wherever you sit
+in the frame and however far you are from the camera. You calibrate once in
+your good posture, and each check has its own limit for how far you may drift.
+
+The camera needs to see your head and both shoulders. A front-facing camera
+cannot see forward-head posture directly; it infers it from the neck looking
+shorter and the face looking bigger.
+
+## Install
+
+Needs a wlroots-style compositor (Hyprland, Sway, …), GTK 4 and
+gtk4-layer-shell.
+
+```sh
+# Arch
+sudo pacman -S gtk4 gtk4-layer-shell python-gobject python-cairo python-pipx
+
+pipx install --system-site-packages git+https://github.com/MarekKosinski/hyprposture
+```
+
+On first start it downloads MediaPipe's pose model (about 6 MB) to
+`~/.local/share/hyprposture/`.
+
+## Use
+
+```sh
+hyprposture              # start watching
+hyprposture calibrate    # sit upright, hold still ~5 s (edges glow blue)
+hyprposture status       # good / slouching / away / paused …
+hyprposture watch        # live numbers, for tuning the limits
+hyprposture pause        # stop and release the webcam (e.g. for a video call)
+hyprposture resume
+hyprposture toggle
+hyprposture quit
+```
+
+Only one program can use the webcam at a time, so pause hyprposture before a
+video call.
+
+### Hyprland
+
+```ini
+exec-once = hyprposture
+bind = SUPER SHIFT, P, exec, hyprposture toggle
+bind = SUPER SHIFT, C, exec, hyprposture calibrate
+```
+
+A systemd user unit is in [`contrib/`](contrib/hyprposture.service) if you
+prefer that to `exec-once`.
+
+### Waybar
+
+```jsonc
+"custom/posture": {
+  "exec": "hyprposture status --waybar",
+  "return-type": "json",
+  "interval": 2,
+  "on-click": "hyprposture toggle",
+  "on-click-right": "hyprposture calibrate"
+}
+```
+
+The module's CSS class is the current state (`good`, `slouching`, `away`,
+`paused`, `calibrating`, `uncalibrated`, `no-camera`, `stopped`).
+
+## Configure
+
+`~/.config/hyprposture/config.toml` is created on first start and re-read
+whenever you save it:
+
+```toml
+[camera]
+device = "/dev/video0"
+fps = 5                 # measurements per second
+
+[detection]
+neck_drop = 0.12        # head sinking towards the shoulders (0.12 = 12%)
+lean_in = 0.15          # head moving towards the screen (0.15 = 15%)
+tilt = 8.0              # shoulders tipping sideways, in degrees
+delay = 4.0             # seconds of bad posture before the glow appears
+release = 1.0           # seconds of good posture before it fades
+
+[glow]
+color = "#e6331a"
+strength = 0.5          # 0..1, how visible the glow is
+width = 0.06            # glow depth as a fraction of the screen height
+```
+
+Set a check to `0` to turn it off. To tune, run `hyprposture watch`, sit well
+and then badly, and set each limit between the two readings.
+
+Your calibrated posture is stored in `~/.local/state/hyprposture/baseline.toml`.
+
+## Develop
+
+```sh
+uv venv --system-site-packages && uv pip install -e '.[dev]'
+.venv/bin/pytest
+```
+
+`metrics.py` (geometry) and `judge.py` (timing and thresholds) are pure Python
+and covered by tests; `camera.py`, `overlay.py` and `daemon.py` are the thin
+I/O around them.
+
+## Credits
+
+Inspired by [Dorso](https://github.com/tldev/dorso) for macOS and
+[dorso-linux](https://github.com/Gheop/dorso-linux). hyprposture is an
+independent implementation and shares no code with either. Pose estimation is
+[MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker).
+
+MIT licensed.
