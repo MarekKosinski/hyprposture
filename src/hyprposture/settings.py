@@ -123,6 +123,9 @@ class SettingsWindow(Gtk.Window):
         self._headline = Gtk.Label(xalign=0, wrap=True)
         self._headline.add_css_class("title-3")
         column.append(self._headline)
+        self._today = Gtk.Label(xalign=0)
+        self._today.add_css_class("dim-label")
+        column.append(self._today)
         buttons = Gtk.Box(spacing=8)
         calibrate = Gtk.Button(label="Calibrate good posture")
         calibrate.add_css_class("suggested-action")
@@ -235,6 +238,7 @@ class SettingsWindow(Gtk.Window):
 
     def show_status(self, status: dict) -> None:
         self._headline.set_label(headline(status))
+        self._today.set_label(status.get("today", ""))
         self._pause.set_label("Resume" if status["state"] == "paused" else "Pause")
         now = drifts(status) if status["state"] in ("good", "slouching") else None
         for key, (meter, label, fmt) in self._meters.items():

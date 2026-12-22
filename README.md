@@ -51,6 +51,8 @@ hyprposture calibrate    # sit upright, hold still ~5 s (edges glow blue)
 hyprposture status       # good / slouching / away / paused …
 hyprposture settings     # sliders for every limit, with live meters
 hyprposture watch        # live numbers in the terminal
+hyprposture stats        # time upright and slouching, last 7 days
+hyprposture doctor       # check camera, compositor, tray and install
 hyprposture pause        # stop and release the webcam (e.g. for a video call)
 hyprposture resume
 hyprposture toggle
@@ -69,7 +71,7 @@ or you are away.
 
 - Left click: pause / resume
 - Middle click: calibrate
-- Right click: menu (pause, calibrate, settings, quit)
+- Right click: menu with today's totals, pause, calibrate, settings, quit
 
 ### Hyprland
 
@@ -136,8 +138,8 @@ uv venv --system-site-packages && uv pip install -e '.[dev]'
 ```
 
 The logic is pure Python and covered by tests: `metrics.py` (geometry),
-`judge.py` (thresholds and timing), `calibration.py`, `status.py` and `ipc.py`
-(the control socket). `camera.py`, `overlay.py`, `tray.py` and `settings.py` are the thin I/O
+`judge.py` (thresholds and timing), `calibration.py`, `history.py`, `status.py`
+and `ipc.py` (the control socket). `camera.py`, `overlay.py`, `tray.py` and `settings.py` are the thin I/O
 around them, and `daemon.py` wires everything together on the GLib main loop.
 
 ## Credits

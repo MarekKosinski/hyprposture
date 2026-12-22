@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-COMMANDS = ("status", "calibrate", "pause", "resume", "toggle", "settings", "quit")
+COMMANDS = ("status", "calibrate", "pause", "resume", "toggle", "settings", "stats", "quit")
 STREAM = "watch"
 
 

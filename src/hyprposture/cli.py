@@ -10,6 +10,7 @@ import sys
 
 from hyprposture import __version__
 from hyprposture.config import socket_path
+from hyprposture.history import table
 from hyprposture.ipc import ask
 from hyprposture.status import describe, headline
 
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     status.add_argument("--waybar", action="store_true", help="JSON for a Waybar custom module")
     sub.add_parser("settings", help="open the settings window, with live meters")
     sub.add_parser("watch", help="print live measurements in the terminal")
+    sub.add_parser("stats", help="time spent upright and slouching over the last week")
+    sub.add_parser("doctor", help="check that everything hyprposture needs is in place")
     sub.add_parser("quit", help="stop the running hyprposture")
     args = parser.parse_args(argv)
 
@@ -51,6 +54,11 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.setdefault("GLOG_minloglevel", "2")
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
         from hyprposture.daemon import run
+
+        return run()
+
+    if args.command == "doctor":
+        from hyprposture.doctor import run
 
         return run()
 
@@ -90,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.command == "status":
         print(describe(reply).strip())
+    elif args.command == "stats":
+        print(table(reply["days"]))
     elif args.command == "calibrate":
         print("Sit upright and hold still; calibrating for about 5 seconds.")
     elif args.command != "settings":

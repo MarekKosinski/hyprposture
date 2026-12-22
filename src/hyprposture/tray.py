@@ -133,6 +133,7 @@ class Tray:
         self.warning_color = warning_color
         self._state = "no-camera"
         self._label = "Starting…"
+        self._detail = ""
         self._revision = 1
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self._name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
@@ -149,8 +150,10 @@ class Tray:
             self._bus, _WATCHER, Gio.BusNameWatcherFlags.NONE, self._register, None
         )
 
-    def update(self, state: str, label: str) -> None:
-        """Show a new state; `label` is its wording for the tooltip and menu."""
+    def update(self, state: str, label: str, detail: str = "") -> None:
+        """Show a new state. `label` words it for the tooltip and menu;
+        `detail` is a second menu line (today's totals)."""
+        self._detail = detail  # read when the menu opens; no need to announce it
         if (state, label) == (self._state, self._label):
             return
         self._state, self._label = state, label
@@ -220,8 +223,11 @@ class Tray:
         separator = {"type": GLib.Variant("s", "separator")}
         status = text(self._label)
         status["enabled"] = GLib.Variant("b", False)
+        detail = text(self._detail)
+        detail["enabled"] = GLib.Variant("b", False)
         return [
             (_STATUS, status),
+            *([(12, detail)] if self._detail else []),
             (10, separator),
             (_TOGGLE, text("Resume" if self._state == "paused" else "Pause (frees the webcam)")),
             (_CALIBRATE, text("Calibrate good posture")),

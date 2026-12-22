@@ -25,6 +25,7 @@ from hyprposture.config import (
     save_baseline,
     socket_path,
 )
+from hyprposture.history import History, summary
 from hyprposture.judge import AWAY, SLOUCHING, Judge, Verdict
 from hyprposture.metrics import Posture
 from hyprposture.notify import notify
@@ -54,6 +55,7 @@ class Daemon:
         self._server: ipc.Server | None = None
         self._tray: Tray | None = None
         self._settings: SettingsWindow | None = None
+        self.history = History()
         self._preview_until = 0.0
 
     # -- lifecycle ---------------------------------------------------------
@@ -65,6 +67,7 @@ class Daemon:
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._quit)
         GLib.timeout_add_seconds(2, self._reload_config_if_changed)
+        GLib.timeout_add_seconds(60, self._save_history)
         try:
             self._tray = Tray(self.handle, self.config.glow.color)
         except GLib.Error as error:
@@ -79,6 +82,14 @@ class Daemon:
             if self._previous_watcher:
                 self._previous_watcher.join(5)  # let it release the camera
             self._server.close()
+            self._save_history()
+
+    def _save_history(self) -> bool:
+        try:
+            self.history.save()
+        except OSError as error:
+            log.warning("could not save history: %s", error)
+        return True
 
     def _quit(self) -> bool:
         self.loop.quit()
@@ -126,6 +137,8 @@ class Daemon:
     # -- commands ------------------------------------------------------------
 
     def handle(self, command: str) -> dict:
+        if command == "stats":
+            return {"days": self.history.as_dict()}
         if command == "calibrate":
             self._calibrate()
         elif command in ("pause", "resume", "toggle"):
@@ -260,12 +273,14 @@ class Daemon:
             camera=self.camera_status,
             paused=self.paused,
             calibrating=self._calibration is not None,
-        )
+        ) | {"today": summary(self.history.today())}
 
     def _publish(self) -> None:
         snapshot = self.snapshot()
+        self.history.record(snapshot["state"], time.monotonic())
+        snapshot["today"] = summary(self.history.today())  # now includes this moment
         if self._tray:
-            self._tray.update(snapshot["state"], status.headline(snapshot))
+            self._tray.update(snapshot["state"], status.headline(snapshot), snapshot["today"])
         if self._settings:
             self._settings.show_status(snapshot)
         if self._server:
