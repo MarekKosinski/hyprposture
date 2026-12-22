@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hyprposture"
-version = "0.2.0"
+version = "0.3.0"
 description = "Posture reminder for Hyprland: watches your webcam and glows the screen edges when you slouch"
 readme = "README.md"
 license = "MIT"

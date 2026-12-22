@@ -30,6 +30,7 @@ from hyprposture.judge import AWAY, GOOD, SLOUCHING, UNCALIBRATED, Judge, Verdic
 from hyprposture.metrics import Posture
 from hyprposture.notify import notify
 from hyprposture.settings import SettingsWindow
+from hyprposture.stats_window import StatsWindow
 from hyprposture.tray import Tray
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,7 @@ class Daemon:
         self._server: ipc.Server | None = None
         self._tray: Tray | None = None
         self._settings: SettingsWindow | None = None
+        self._stats: StatsWindow | None = None
         self.history = History()
         self._preview_until = 0.0
 
@@ -158,6 +160,8 @@ class Daemon:
             self._set_paused(not self.paused if command == "toggle" else command == "pause")
         elif command == "settings":
             self._open_settings()
+        elif command == "stats-window":
+            self._open_stats()
         elif command == "quit":
             GLib.idle_add(self._quit)
         return self.snapshot()
@@ -183,6 +187,16 @@ class Daemon:
             self._settings.connect("close-request", self._on_settings_closed)
             self._settings.show_status(self.snapshot())
         self._settings.present()
+
+    def _open_stats(self) -> None:
+        if self._stats is None:
+            self._stats = StatsWindow(self.history.as_dict)
+            self._stats.connect("close-request", self._on_stats_closed)
+        self._stats.present()
+
+    def _on_stats_closed(self, _window) -> bool:
+        self._stats = None
+        return False
 
     def _on_settings_closed(self, _window) -> bool:
         self._settings = None
@@ -299,7 +313,7 @@ class Daemon:
 
     def _publish(self) -> None:
         snapshot = self.snapshot()
-        self.history.record(snapshot["state"], time.monotonic())
+        self.history.record(snapshot["state"], time.monotonic(), cause=snapshot["cause"])
         snapshot["today"] = summary(self.history.today())  # now includes this moment
         if self._tray:
             self._tray.update(snapshot["state"], status.headline(snapshot), snapshot["today"])

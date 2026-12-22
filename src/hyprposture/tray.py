@@ -78,8 +78,14 @@ _MENU_XML = """
 """
 
 # Menu item ids.
-_STATUS, _TOGGLE, _CALIBRATE, _SETTINGS, _QUIT = 1, 2, 3, 4, 5
-_ACTIONS = {_TOGGLE: "toggle", _CALIBRATE: "calibrate", _SETTINGS: "settings", _QUIT: "quit"}
+_STATUS, _TOGGLE, _CALIBRATE, _SETTINGS, _QUIT, _STATS = 1, 2, 3, 4, 5, 6
+_ACTIONS = {
+    _TOGGLE: "toggle",
+    _CALIBRATE: "calibrate",
+    _STATS: "stats-window",
+    _SETTINGS: "settings",
+    _QUIT: "quit",
+}
 
 
 def icon_color(
@@ -244,6 +250,7 @@ class Tray:
             (10, separator),
             (_TOGGLE, text("Resume" if self._state == "paused" else "Pause (frees the webcam)")),
             (_CALIBRATE, text("Calibrate good posture")),
+            (_STATS, text("Statistics…")),
             (_SETTINGS, text("Settings…")),
             (11, separator),
             (_QUIT, text("Quit")),
