@@ -93,7 +93,7 @@ prefer that to `exec-once`.
 }
 ```
 
-The module's CSS class is the current state (`good`, `slouching`, `away`,
+The module's CSS class is the current state (`good`, `slouching`, `away`, `obscured`,
 `paused`, `calibrating`, `uncalibrated`, `no-camera`, `stopped`).
 
 ## Configure

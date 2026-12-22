@@ -16,6 +16,7 @@ _ICONS = {
     "good": "󰋑",
     "slouching": "󰋔",
     "away": "󰒲",
+    "obscured": "󰈉",
     "paused": "󰏤",
     "calibrating": "󰆤",
     "uncalibrated": "󰀦",
@@ -39,6 +40,8 @@ def describe(status: dict) -> str:
     if state == "no-camera":
         return f"no camera: {status['camera']}"
     posture, baseline, limits = status.get("posture"), status.get("baseline"), status["limits"]
+    if state == "obscured":
+        return "obscured: can't see your head and both shoulders"
     if not posture or state in ("paused", "calibrating"):
         return state
     if not baseline:

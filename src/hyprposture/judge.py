@@ -13,6 +13,7 @@ from hyprposture.metrics import Posture, typical
 GOOD = "good"
 SLOUCHING = "slouching"
 AWAY = "away"
+OBSCURED = "obscured"  # someone is there, but head and shoulders are not all visible
 UNCALIBRATED = "uncalibrated"
 
 
@@ -101,8 +102,12 @@ class Judge:
         self._warning = False
         self._verdict = Verdict(state=GOOD if self.baseline else UNCALIBRATED)
 
-    def update(self, posture: Posture | None, now: float) -> Verdict:
-        """Feed one measurement (None when nobody is visible)."""
+    def update(self, posture: Posture | None, now: float, present: bool = False) -> Verdict:
+        """Feed one measurement.
+
+        `posture` is None when it could not be measured; `present` then says
+        whether a person was in view at all.
+        """
         # Cap the step so a stall (suspend, camera hiccup) is not counted as
         # seconds of bad posture.
         step = 0.0 if self._last_time is None else min(max(now - self._last_time, 0.0), 1.0)
@@ -113,7 +118,11 @@ class Judge:
                 self._recent.clear()
                 self._bad = self._warning = False
                 self._bad_for = self._good_for = 0.0
-                self._verdict = Verdict(state=AWAY if self.baseline else UNCALIBRATED)
+                if self.baseline is None:
+                    state = UNCALIBRATED
+                else:
+                    state = OBSCURED if present else AWAY
+                self._verdict = Verdict(state=state)
             return self._verdict
         self._last_seen = now
 

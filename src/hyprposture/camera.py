@@ -36,8 +36,8 @@ def model_path() -> Path:
 class Watcher(threading.Thread):
     """Reads the webcam and reports a posture measurement several times a second.
 
-    `on_sample(posture_or_None, monotonic_time)` and `on_status(text)` are
-    called from this thread. The camera is released when the watcher stops;
+    `on_sample(posture_or_None, monotonic_time, person_in_view)` and
+    `on_status(text)` are called from this thread. The camera is released when the watcher stops;
     pass the previous watcher as `after` to wait for that before opening it.
     """
 
@@ -45,7 +45,7 @@ class Watcher(threading.Thread):
         self,
         device: str,
         fps: float,
-        on_sample: Callable[[Posture | None, float], None],
+        on_sample: Callable[[Posture | None, float, bool], None],
         on_status: Callable[[str], None],
         after: threading.Thread | None = None,
     ) -> None:
@@ -86,41 +86,53 @@ class Watcher(threading.Thread):
         try:
             while not self._halt.is_set():
                 started = time.monotonic()
-                if capture is None:
-                    capture = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
-                    if not capture.isOpened():
+                try:
+                    if capture is None:
+                        capture = self._open(cv2)
+                        if capture is None:
+                            self._on_status(f"cannot open {self.device} (missing or in use)")
+                            self._on_sample(None, started, False)
+                            self._halt.wait(_RETRY_SECONDS)
+                            continue
+                        self._on_status("watching")
+
+                    ok, frame = capture.read()
+                    if not ok:
+                        raise OSError("the camera stopped delivering frames")
+
+                    height, width = frame.shape[:2]
+                    image = mp.Image(
+                        image_format=mp.ImageFormat.SRGB,
+                        data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                    )
+                    stamp = max(int(started * 1000), last_stamp + 1)
+                    last_stamp = stamp
+                    result = landmarker.detect_for_video(image, stamp)
+                    present = bool(result.pose_landmarks)
+                    posture = measure(result.pose_landmarks[0], width, height) if present else None
+                    self._on_sample(posture, started, present)
+                except Exception as error:  # unplugged, suspended, driver hiccup
+                    log.warning("camera problem, retrying: %s", error)
+                    if capture is not None:
                         capture.release()
                         capture = None
-                        self._on_status(f"cannot open {self.device} (missing or in use)")
-                        self._on_sample(None, started)
-                        self._halt.wait(_RETRY_SECONDS)
-                        continue
-                    capture.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-                    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-                    capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    self._on_status("watching")
-
-                ok, frame = capture.read()
-                if not ok:
-                    capture.release()
-                    capture = None
+                    self._on_status(f"camera problem: {error}")
+                    self._on_sample(None, started, False)
+                    self._halt.wait(_RETRY_SECONDS)
                     continue
-
-                height, width = frame.shape[:2]
-                image = mp.Image(
-                    image_format=mp.ImageFormat.SRGB,
-                    data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
-                )
-                stamp = max(int(started * 1000), last_stamp + 1)
-                last_stamp = stamp
-                result = landmarker.detect_for_video(image, stamp)
-                posture = None
-                if result.pose_landmarks:
-                    posture = measure(result.pose_landmarks[0], width, height)
-                self._on_sample(posture, started)
 
                 self._halt.wait(max(0.0, 1.0 / self.fps - (time.monotonic() - started)))
         finally:
             if capture is not None:
                 capture.release()
             landmarker.close()
+
+    def _open(self, cv2):
+        capture = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
+        if not capture.isOpened():
+            capture.release()
+            return None
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return capture

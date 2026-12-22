@@ -16,6 +16,7 @@ import time
 from dataclasses import asdict
 
 from hyprposture import overlay  # must be imported before anything loads GTK
+from hyprposture.calibration import Calibration
 from hyprposture.camera import Watcher
 from hyprposture.config import (
     Config,
@@ -26,17 +27,15 @@ from hyprposture.config import (
     save_baseline,
     socket_path,
 )
-from hyprposture.judge import SLOUCHING, Judge, Verdict
-from hyprposture.metrics import Posture, typical
+from hyprposture.judge import AWAY, SLOUCHING, Judge, Verdict
+from hyprposture.metrics import Posture
 from hyprposture.tray import Tray
 
 from gi.repository import GLib  # noqa: E402
 
 log = logging.getLogger(__name__)
 
-_READY_SECONDS = 2.0  # time to settle before calibration starts measuring
-_CAPTURE_SECONDS = 3.0
-_MIN_SAMPLES = 8
+_AWAY_FPS = 1.0  # nobody is there: look less often
 _CALIBRATION_COLOR = (0.25, 0.55, 1.0)
 COMMANDS = ("status", "calibrate", "pause", "resume", "toggle", "quit")
 
@@ -63,7 +62,7 @@ class Daemon:
         self.verdict = Verdict(state=self.judge.update(None, time.monotonic()).state)
         self._watcher: Watcher | None = None
         self._previous_watcher: Watcher | None = None
-        self._calibration: dict | None = None
+        self._calibration: Calibration | None = None
         self._subscribers: list[queue.Queue] = []
         self._tray: Tray | None = None
         self._lock = threading.Lock()
@@ -99,7 +98,7 @@ class Daemon:
         self._watcher = Watcher(
             self.config.device,
             self.config.fps,
-            on_sample=lambda posture, at: GLib.idle_add(self._on_sample, posture, at),
+            on_sample=lambda *sample: GLib.idle_add(self._on_sample, *sample),
             on_status=lambda text: GLib.idle_add(self._on_camera_status, text),
             after=self._previous_watcher,
         )
@@ -118,18 +117,22 @@ class Daemon:
         self._publish()
         return False
 
-    def _on_sample(self, posture: Posture | None, at: float) -> bool:
+    def _on_sample(self, posture: Posture | None, at: float, present: bool) -> bool:
         if self.paused:
             return False
         if self._calibration is not None:
-            if posture and at >= self._calibration["start"] + _READY_SECONDS:
-                self._calibration["samples"].append(posture)
+            self._calibration.add(posture, at)
+            if self._calibration.done(at):
+                self._finish_calibration(self._calibration)
             return False
-        self.verdict = self.judge.update(posture, at)
+        self.verdict = self.judge.update(posture, at, present)
         if self.verdict.state == SLOUCHING:
             self.glow.show(self.verdict.level)
         else:
             self.glow.hide()
+        if self._watcher:
+            away = self.verdict.state == AWAY
+            self._watcher.fps = min(_AWAY_FPS, self.config.fps) if away else self.config.fps
         self._publish()
         return False
 
@@ -170,23 +173,27 @@ class Daemon:
         if self._calibration is not None:
             return self.snapshot()
         self._set_paused(False)
-        self._calibration = {"start": time.monotonic(), "samples": []}
+        calibration = self._calibration = Calibration(time.monotonic())
+        if self._watcher:
+            self._watcher.fps = self.config.fps
         self.glow.show(0.4, _CALIBRATION_COLOR)
         notify("Sit upright and hold still for a few seconds…")
-        GLib.timeout_add(int((_READY_SECONDS + _CAPTURE_SECONDS) * 1000), self._finish_calibration)
+        # Normally a sample ends the run; this covers a camera that sends none.
+        GLib.timeout_add(
+            int((calibration.duration + 1.0) * 1000), self._finish_calibration, calibration
+        )
         self._publish()
         return self.snapshot()
 
-    def _finish_calibration(self) -> bool:
-        if self._calibration is None:
-            return False
-        samples = self._calibration["samples"]
+    def _finish_calibration(self, calibration: Calibration) -> bool:
+        if self._calibration is not calibration:
+            return False  # already finished, or cancelled by a pause
         self._calibration = None
         self.glow.hide()
-        if len(samples) < _MIN_SAMPLES:
+        baseline = calibration.result()
+        if baseline is None:
             notify("Calibration failed: could not see your head and both shoulders.")
         else:
-            baseline = typical(samples)
             save_baseline(baseline)
             self.judge.baseline = baseline
             notify("Calibrated. This is now your good posture.")

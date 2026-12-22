@@ -78,6 +78,7 @@ LABELS = {
     "good": "Posture is good",
     "slouching": "Slouching",
     "away": "Nobody in view",
+    "obscured": "Can't see your head and both shoulders",
     "paused": "Paused",
     "calibrating": "Calibrating…",
     "uncalibrated": "Not calibrated yet",
@@ -92,7 +93,7 @@ _ACTIONS = {_TOGGLE: "toggle", _CALIBRATE: "calibrate", _SETTINGS: "settings", _
 def icon_color(state: str, warning: tuple[float, float, float]) -> tuple[float, float, float, float]:
     if state == "slouching":
         return (*warning, 1.0)
-    if state in ("uncalibrated", "no-camera"):
+    if state in ("uncalibrated", "no-camera", "obscured"):
         return (0.96, 0.72, 0.2, 1.0)
     if state in ("paused", "away"):
         return (0.9, 0.9, 0.9, 0.4)
@@ -159,6 +160,10 @@ class Tray:
         self._revision += 1
         for signal in ("NewIcon", "NewToolTip"):
             self._bus.emit_signal(None, _ITEM_PATH, _ITEM_IFACE, signal, None)
+        status = "NeedsAttention" if state == "slouching" else "Active"
+        self._bus.emit_signal(
+            None, _ITEM_PATH, _ITEM_IFACE, "NewStatus", GLib.Variant("(s)", (status,))
+        )
         self._bus.emit_signal(
             None, _MENU_PATH, _MENU_IFACE, "LayoutUpdated", GLib.Variant("(ui)", (self._revision, 0))
         )

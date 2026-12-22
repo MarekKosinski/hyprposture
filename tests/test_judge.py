@@ -1,6 +1,8 @@
 import pytest
 
-from hyprposture.judge import AWAY, GOOD, SLOUCHING, UNCALIBRATED, Judge, Limits, Timing, strain
+from hyprposture.judge import (
+    AWAY, GOOD, OBSCURED, SLOUCHING, UNCALIBRATED, Judge, Limits, Timing, strain,
+)
 from hyprposture.metrics import Posture
 
 BASE = Posture(neck=0.40, face=0.42, tilt=2.0)
@@ -89,6 +91,16 @@ def test_goes_away_when_nobody_is_visible_and_forgets_the_slouch():
     assert verdict.state == AWAY and verdict.level == 0
     verdict, _ = run(judge, SLUMPED, 0.6, t)
     assert verdict.state == GOOD
+
+
+def test_obscured_when_someone_is_there_but_cannot_be_measured():
+    judge = make(away_after=3.0)
+    t = 0.0
+    for _ in range(20):
+        t += STEP
+        verdict = judge.update(None, t, present=True)
+    assert verdict.state == OBSCURED
+    assert judge.update(None, t + STEP, present=False).state == AWAY
 
 
 def test_a_stall_is_not_counted_as_bad_posture():
