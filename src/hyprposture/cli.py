@@ -40,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status", help="show the current state")
     status.add_argument("--json", action="store_true", help="full details as JSON")
     status.add_argument("--waybar", action="store_true", help="JSON for a Waybar custom module")
-    sub.add_parser("watch", help="print live measurements, for tuning the limits")
+    sub.add_parser("settings", help="open the settings window, with live meters")
+    sub.add_parser("watch", help="print live measurements in the terminal")
     sub.add_parser("quit", help="stop the running hyprposture")
     args = parser.parse_args(argv)
 
@@ -91,6 +92,6 @@ def main(argv: list[str] | None = None) -> int:
         print(describe(reply).strip())
     elif args.command == "calibrate":
         print("Sit upright and hold still; calibrating for about 5 seconds.")
-    else:
+    elif args.command != "settings":
         print(reply["state"])
     return 0

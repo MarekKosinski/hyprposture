@@ -10,28 +10,6 @@ from pathlib import Path
 from hyprposture.judge import Limits, Timing
 from hyprposture.metrics import Posture
 
-DEFAULT_CONFIG = """\
-# hyprposture configuration. Changes are picked up while it runs.
-
-[camera]
-device = "/dev/video0"
-fps = 5                 # measurements per second
-
-[detection]
-# How far you may drift from your calibrated posture. Set a check to 0 to
-# turn it off. Run `hyprposture watch` to see your live numbers.
-neck_drop = 0.12        # head sinking towards the shoulders (0.12 = 12%)
-lean_in = 0.15          # head moving towards the screen (0.15 = 15%)
-tilt = 8.0              # shoulders tipping sideways, in degrees
-delay = 4.0             # seconds of bad posture before the glow appears
-release = 1.0           # seconds of good posture before it fades
-
-[glow]
-color = "#e6331a"
-strength = 0.5          # 0..1, how visible the glow is
-width = 0.06            # glow depth as a fraction of the screen height
-"""
-
 
 class ConfigError(ValueError):
     pass
@@ -51,6 +29,73 @@ class Config:
     limits: Limits = field(default_factory=Limits)
     timing: Timing = field(default_factory=Timing)
     glow: Glow = field(default_factory=Glow)
+
+
+def render_config(config: Config) -> str:
+    """The config file text for these settings, with the explanatory comments."""
+
+    def line(key: str, value: object, comment: str = "") -> str:
+        text = f'"{value}"' if isinstance(value, str) else f"{value:g}"
+        entry = f"{key} = {text}"
+        return f"{entry:<24}# {comment}" if comment else entry
+
+    red, green, blue = (round(channel * 255) for channel in config.glow.color)
+    limits, timing, glow = config.limits, config.timing, config.glow
+    return "\n".join(
+        [
+            "# hyprposture configuration. Changes are picked up while it runs.",
+            "# The settings window rewrites this file, so comments you add are not kept.",
+            "",
+            "[camera]",
+            line("device", config.device),
+            line("fps", config.fps, "measurements per second"),
+            "",
+            "[detection]",
+            "# How far you may drift from your calibrated posture. Set a check to 0 to",
+            "# turn it off. `hyprposture settings` shows your live numbers.",
+            line("neck_drop", limits.neck_drop, "head sinking towards the shoulders (0.12 = 12%)"),
+            line("lean_in", limits.lean_in, "head moving towards the screen (0.15 = 15%)"),
+            line("tilt", limits.tilt, "shoulders tipping sideways, in degrees"),
+            line("delay", timing.delay, "seconds of bad posture before the glow appears"),
+            line("release", timing.release, "seconds of good posture before it fades"),
+            "",
+            "[glow]",
+            line("color", f"#{red:02x}{green:02x}{blue:02x}"),
+            line("strength", glow.strength, "0..1, how visible the glow is"),
+            line("width", glow.width, "glow depth as a fraction of the screen height"),
+            "",
+        ]
+    )
+
+
+class ConfigFile:
+    """The config file on disk, and whether someone else has edited it."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or config_path()
+        self._seen = 0.0
+
+    def load(self) -> Config:
+        """Read the file, creating it with defaults on first run."""
+        if not self.path.exists():
+            self.save(Config())
+        self._seen = self._mtime()
+        return parse_config(self.path.read_text())
+
+    def save(self, config: Config) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(render_config(config))
+        self._seen = self._mtime()
+
+    def changed(self) -> bool:
+        """Whether the file was modified since we last loaded or saved it."""
+        return self._mtime() != self._seen
+
+    def _mtime(self) -> float:
+        try:
+            return self.path.stat().st_mtime_ns
+        except OSError:
+            return 0.0
 
 
 def config_path() -> Path:
@@ -127,15 +172,6 @@ def parse_config(text: str) -> Config:
             width=_number(glow, "glow", "width", defaults.glow.width, 0.005, 0.5),
         ),
     )
-
-
-def load_config(path: Path | None = None) -> Config:
-    """Read the config file, creating it with defaults on first run."""
-    path = path or config_path()
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(DEFAULT_CONFIG)
-    return parse_config(path.read_text())
 
 
 def save_baseline(posture: Posture, path: Path | None = None) -> None:

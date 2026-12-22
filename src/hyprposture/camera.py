@@ -33,6 +33,21 @@ def model_path() -> Path:
     return path
 
 
+def list_cameras(sysfs: Path = Path("/sys/class/video4linux")) -> list[tuple[str, str]]:
+    """Capture devices as (device path, name), e.g. ("/dev/video0", "HD Webcam")."""
+    cameras = []
+    for entry in sorted(sysfs.glob("video*"), key=lambda e: int(e.name[5:] or 0)):
+        try:
+            # Each camera also exposes metadata nodes; index 0 is the picture.
+            if (entry / "index").read_text().strip() != "0":
+                continue
+            name = (entry / "name").read_text().strip()
+        except (OSError, ValueError):
+            continue
+        cameras.append((f"/dev/{entry.name}", name.split(":")[0].strip() or entry.name))
+    return cameras
+
+
 class Watcher(threading.Thread):
     """Reads the webcam and reports a posture measurement several times a second.
 

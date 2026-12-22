@@ -49,7 +49,8 @@ On first start it downloads MediaPipe's pose model (about 6 MB) to
 hyprposture              # start watching
 hyprposture calibrate    # sit upright, hold still ~5 s (edges glow blue)
 hyprposture status       # good / slouching / away / paused …
-hyprposture watch        # live numbers, for tuning the limits
+hyprposture settings     # sliders for every limit, with live meters
+hyprposture watch        # live numbers in the terminal
 hyprposture pause        # stop and release the webcam (e.g. for a video call)
 hyprposture resume
 hyprposture toggle
@@ -68,7 +69,7 @@ or you are away.
 
 - Left click: pause / resume
 - Middle click: calibrate
-- Right click: menu (pause, calibrate, edit settings, quit)
+- Right click: menu (pause, calibrate, settings, quit)
 
 ### Hyprland
 
@@ -98,8 +99,13 @@ The module's CSS class is the current state (`good`, `slouching`, `away`, `obscu
 
 ## Configure
 
-`~/.config/hyprposture/config.toml` is created on first start and re-read
-whenever you save it:
+`hyprposture settings` (or **Settings…** in the tray menu) opens a window with
+a slider for every limit. Under each one a bar shows how far you are drifting
+right now, on the same scale as the slider, so you can sit well, then badly,
+and put the limit between the two. Changes apply as you drag.
+
+The same settings live in `~/.config/hyprposture/config.toml`, which is also
+re-read whenever you edit it by hand:
 
 ```toml
 [camera]
@@ -109,9 +115,9 @@ fps = 5                 # measurements per second
 [detection]
 neck_drop = 0.12        # head sinking towards the shoulders (0.12 = 12%)
 lean_in = 0.15          # head moving towards the screen (0.15 = 15%)
-tilt = 8.0              # shoulders tipping sideways, in degrees
-delay = 4.0             # seconds of bad posture before the glow appears
-release = 1.0           # seconds of good posture before it fades
+tilt = 8                # shoulders tipping sideways, in degrees
+delay = 4               # seconds of bad posture before the glow appears
+release = 1             # seconds of good posture before it fades
 
 [glow]
 color = "#e6331a"
@@ -119,10 +125,8 @@ strength = 0.5          # 0..1, how visible the glow is
 width = 0.06            # glow depth as a fraction of the screen height
 ```
 
-Set a check to `0` to turn it off. To tune, run `hyprposture watch`, sit well
-and then badly, and set each limit between the two readings.
-
-Your calibrated posture is stored in `~/.local/state/hyprposture/baseline.toml`.
+Set a check to `0` to turn it off. Your calibrated posture is stored in
+`~/.local/state/hyprposture/baseline.toml`.
 
 ## Develop
 
@@ -133,7 +137,7 @@ uv venv --system-site-packages && uv pip install -e '.[dev]'
 
 The logic is pure Python and covered by tests: `metrics.py` (geometry),
 `judge.py` (thresholds and timing), `calibration.py`, `status.py` and `ipc.py`
-(the control socket). `camera.py`, `overlay.py` and `tray.py` are the thin I/O
+(the control socket). `camera.py`, `overlay.py`, `tray.py` and `settings.py` are the thin I/O
 around them, and `daemon.py` wires everything together on the GLib main loop.
 
 ## Credits

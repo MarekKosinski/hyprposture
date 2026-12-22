@@ -225,7 +225,7 @@ class Tray:
             (10, separator),
             (_TOGGLE, text("Resume" if self._state == "paused" else "Pause (frees the webcam)")),
             (_CALIBRATE, text("Calibrate good posture")),
-            (_SETTINGS, text("Edit settings")),
+            (_SETTINGS, text("Settings…")),
             (11, separator),
             (_QUIT, text("Quit")),
         ]

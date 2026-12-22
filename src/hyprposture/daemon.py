@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import signal
-import subprocess
 import threading
 import time
 
@@ -19,28 +18,30 @@ from hyprposture import ipc, status
 from hyprposture.calibration import Calibration
 from hyprposture.camera import Watcher
 from hyprposture.config import (
+    Config,
     ConfigError,
-    config_path,
+    ConfigFile,
     load_baseline,
-    load_config,
     save_baseline,
     socket_path,
 )
 from hyprposture.judge import AWAY, SLOUCHING, Judge, Verdict
 from hyprposture.metrics import Posture
 from hyprposture.notify import notify
+from hyprposture.settings import SettingsWindow
 from hyprposture.tray import Tray
 
 log = logging.getLogger(__name__)
 
 _CALIBRATION_COLOR = (0.25, 0.55, 1.0)
 _AWAY_FPS = 1.0  # nobody is there: look less often
+_PREVIEW_SECONDS = 1.5  # how long the glow shows after editing its look
 
 
 class Daemon:
     def __init__(self) -> None:
-        self.config = load_config()
-        self._config_mtime = _mtime()
+        self._config_file = ConfigFile()
+        self.config = self._config_file.load()
         self.judge = Judge(load_baseline(), self.config.limits, self.config.timing)
         self.verdict = Verdict(state=self.judge.update(None, time.monotonic()).state)
         self.glow = overlay.Glow(self.config.glow)
@@ -52,6 +53,8 @@ class Daemon:
         self._calibration: Calibration | None = None
         self._server: ipc.Server | None = None
         self._tray: Tray | None = None
+        self._settings: SettingsWindow | None = None
+        self._preview_until = 0.0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -63,7 +66,7 @@ class Daemon:
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._quit)
         GLib.timeout_add_seconds(2, self._reload_config_if_changed)
         try:
-            self._tray = Tray(self._on_tray_action, self.config.glow.color)
+            self._tray = Tray(self.handle, self.config.glow.color)
         except GLib.Error as error:
             log.warning("no tray icon: %s", error.message)
         self._start_watching()
@@ -113,10 +116,7 @@ class Daemon:
                 self._finish_calibration(self._calibration)
             return False
         self.verdict = self.judge.update(posture, at, present)
-        if self.verdict.state == SLOUCHING:
-            self.glow.show(self.verdict.level)
-        else:
-            self.glow.hide()
+        self._show_verdict()
         if self._watcher:
             away = self.verdict.state == AWAY
             self._watcher.fps = min(_AWAY_FPS, self.config.fps) if away else self.config.fps
@@ -130,19 +130,54 @@ class Daemon:
             self._calibrate()
         elif command in ("pause", "resume", "toggle"):
             self._set_paused(not self.paused if command == "toggle" else command == "pause")
+        elif command == "settings":
+            self._open_settings()
         elif command == "quit":
             GLib.idle_add(self._quit)
         return self.snapshot()
 
-    def _on_tray_action(self, action: str) -> None:
-        if action == "settings":
-            subprocess.Popen(
-                ["xdg-open", str(config_path())],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+    def _show_verdict(self) -> None:
+        if time.monotonic() < self._preview_until or self._calibration is not None:
+            return  # the glow is busy previewing a setting or marking calibration
+        if self.verdict.state == SLOUCHING and not self.paused:
+            self.glow.show(self.verdict.level)
         else:
-            self.handle(action)
+            self.glow.hide()
+
+    # -- settings window -------------------------------------------------------
+
+    def _open_settings(self) -> None:
+        if self._settings is None:
+            self._settings = SettingsWindow(
+                self.config,
+                on_change=self._on_settings_changed,
+                on_command=self.handle,
+                on_glow_edit=self._preview_glow,
+            )
+            self._settings.connect("close-request", self._on_settings_closed)
+            self._settings.show_status(self.snapshot())
+        self._settings.present()
+
+    def _on_settings_closed(self, _window) -> bool:
+        self._settings = None
+        return False
+
+    def _on_settings_changed(self, config: Config) -> None:
+        self._apply_config(config)
+        try:
+            self._config_file.save(config)
+        except OSError as error:
+            notify(f"Could not save settings: {error}")
+
+    def _preview_glow(self) -> None:
+        self.glow.style = self._settings.config.glow if self._settings else self.config.glow
+        self.glow.show(0.6)
+        self._preview_until = time.monotonic() + _PREVIEW_SECONDS
+        GLib.timeout_add(int(_PREVIEW_SECONDS * 1000) + 50, self._end_preview)
+
+    def _end_preview(self) -> bool:
+        self._show_verdict()
+        return False
 
     def _set_paused(self, paused: bool) -> None:
         if paused == self.paused:
@@ -193,15 +228,18 @@ class Daemon:
     # -- config --------------------------------------------------------------
 
     def _reload_config_if_changed(self) -> bool:
-        mtime = _mtime()
-        if mtime == self._config_mtime:
+        if not self._config_file.changed():
             return True
-        self._config_mtime = mtime
         try:
-            new = load_config()
+            new = self._config_file.load()
         except (ConfigError, OSError) as error:
             notify(f"Config not applied: {error}")
             return True
+        self._apply_config(new)
+        log.info("config reloaded")
+        return True
+
+    def _apply_config(self, new: Config) -> None:
         camera_changed = (new.device, new.fps) != (self.config.device, self.config.fps)
         self.config = new
         self.judge.limits, self.judge.timing = new.limits, new.timing
@@ -211,8 +249,6 @@ class Daemon:
         if camera_changed and not self.paused:
             self._stop_watching()
             self._start_watching()
-        log.info("config reloaded")
-        return True
 
     # -- status --------------------------------------------------------------
 
@@ -230,15 +266,10 @@ class Daemon:
         snapshot = self.snapshot()
         if self._tray:
             self._tray.update(snapshot["state"], status.headline(snapshot))
+        if self._settings:
+            self._settings.show_status(snapshot)
         if self._server:
             self._server.subscribers.publish(snapshot)
-
-
-def _mtime() -> float:
-    try:
-        return config_path().stat().st_mtime
-    except OSError:
-        return 0.0
 
 
 def _on_main_loop(function, *args):
