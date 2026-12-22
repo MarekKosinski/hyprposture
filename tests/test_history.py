@@ -62,8 +62,18 @@ def test_old_days_are_dropped_and_a_corrupt_file_is_ignored(tmp_path):
     h.days = {f"2026-{m:02d}-{d:02d}": Day(1, 0, 0) for m in range(1, 7) for d in range(1, 29)}
     h.save()
     assert len(History(h.path).days) == 90
-    h.path.write_text("{not json")
-    assert History(h.path).days == {}
+    for junk in ("{not json", "[]", "null", '"text"'):
+        h.path.write_text(junk)
+        assert History(h.path).days == {}
+
+
+def test_a_damaged_day_does_not_lose_the_others(tmp_path):
+    path = tmp_path / "h.json"
+    path.write_text(
+        '{"2026-12-20": {"watched": 60, "slouching": 6, "slouches": 1, "extra": true},'
+        ' "2026-12-21": {"watched": "oops"}, "2026-12-22": 5}'
+    )
+    assert History(path).days == {"2026-12-20": Day(60.0, 6.0, 1)}
 
 
 def test_wording():

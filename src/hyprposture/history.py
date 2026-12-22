@@ -38,9 +38,17 @@ class History:
         self._last_time: float | None = None
         try:
             stored = json.loads(self.path.read_text())
-            self.days = {key: Day(**value) for key, value in stored.items()}
-        except (OSError, ValueError, TypeError):
-            pass  # no history yet, or an unreadable file: start afresh
+        except (OSError, ValueError):
+            return  # no history yet, or an unreadable file: start afresh
+        if not isinstance(stored, dict):
+            return
+        for key, value in stored.items():
+            try:
+                self.days[key] = Day(
+                    float(value["watched"]), float(value["slouching"]), int(value["slouches"])
+                )
+            except (KeyError, TypeError, ValueError):
+                continue  # skip a damaged day, keep the rest
 
     def record(self, state: str, now: float, today: date | None = None) -> None:
         """Note the current state; time since the last call goes to the old state."""

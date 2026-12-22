@@ -19,6 +19,7 @@ MODEL_URL = (
     "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
 )
 _RETRY_SECONDS = 5.0
+_SETUP_RETRY_SECONDS = 30.0
 
 
 def model_path() -> Path:
@@ -28,7 +29,8 @@ def model_path() -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         log.info("downloading pose model to %s", path)
         partial = path.with_suffix(".part")
-        urllib.request.urlretrieve(MODEL_URL, partial)
+        with urllib.request.urlopen(MODEL_URL, timeout=30) as response:
+            partial.write_bytes(response.read())
         partial.replace(path)
     return path
 
@@ -81,21 +83,25 @@ class Watcher(threading.Thread):
             self._after.join(10)
             self._after = None
         capture = None
-        try:
-            import cv2
-            import mediapipe as mp
+        landmarker = None
+        while landmarker is None:
+            if self._halt.is_set():
+                return
+            try:
+                import cv2
+                import mediapipe as mp
 
-            landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(
-                mp.tasks.vision.PoseLandmarkerOptions(
-                    base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path())),
-                    running_mode=mp.tasks.vision.RunningMode.VIDEO,
-                    num_poses=1,
+                landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(
+                    mp.tasks.vision.PoseLandmarkerOptions(
+                        base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path())),
+                        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+                        num_poses=1,
+                    )
                 )
-            )
-        except Exception as error:  # missing model, no network, broken install
-            log.exception("could not start pose estimation")
-            self._on_status(f"error: {error}")
-            return
+            except Exception as error:  # no network for the model yet, broken install
+                log.warning("could not start pose estimation, retrying: %s", error)
+                self._on_status(f"cannot start pose estimation: {error}")
+                self._halt.wait(_SETUP_RETRY_SECONDS)
 
         last_stamp = 0
         try:

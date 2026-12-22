@@ -4,6 +4,8 @@ A posture reminder for Hyprland. It watches you through the webcam and puts a
 soft glow around the screen edges when you have been slouching for a few
 seconds. The glow fades as soon as you sit up.
 
+![The glow around the screen edges](docs/glow.png)
+
 Everything runs locally. No image ever leaves your machine or is written to
 disk.
 

@@ -1,3 +1,5 @@
+import sys
+
 from hyprposture.cli import main
 
-main()
+sys.exit(main())

@@ -26,7 +26,7 @@ from hyprposture.config import (
     socket_path,
 )
 from hyprposture.history import History, summary
-from hyprposture.judge import AWAY, SLOUCHING, Judge, Verdict
+from hyprposture.judge import AWAY, GOOD, SLOUCHING, UNCALIBRATED, Judge, Verdict
 from hyprposture.metrics import Posture
 from hyprposture.notify import notify
 from hyprposture.settings import SettingsWindow
@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 _CALIBRATION_COLOR = (0.25, 0.55, 1.0)
 _AWAY_FPS = 1.0  # nobody is there: look less often
 _PREVIEW_SECONDS = 1.5  # how long the glow shows after editing its look
+_CAMERA_START_SECONDS = 15.0  # how long calibration waits for a first picture
 
 
 class Daemon:
@@ -44,7 +45,8 @@ class Daemon:
         self._config_file = ConfigFile()
         self.config = self._config_file.load()
         self.judge = Judge(load_baseline(), self.config.limits, self.config.timing)
-        self.verdict = Verdict(state=self.judge.update(None, time.monotonic()).state)
+        self.verdict = Verdict()
+        self._reset_judge()
         self.glow = overlay.Glow(self.config.glow)
         self.loop = GLib.MainLoop()
         self.paused = False
@@ -95,15 +97,22 @@ class Daemon:
         self.loop.quit()
         return False
 
+    def _reset_judge(self) -> None:
+        """Forget what was seen so far, e.g. after a pause or a new baseline."""
+        self.judge.reset()
+        self.verdict = Verdict(state=GOOD if self.judge.baseline else UNCALIBRATED)
+
     def _start_watching(self) -> None:
-        self._watcher = Watcher(
+        # Results are tagged with their watcher so a stopped one's stragglers
+        # can be told apart from the current one's.
+        watcher = self._watcher = Watcher(
             self.config.device,
             self.config.fps,
-            on_sample=lambda *sample: GLib.idle_add(self._on_sample, *sample),
-            on_status=lambda text: GLib.idle_add(self._on_camera_status, text),
+            on_sample=lambda *sample: GLib.idle_add(self._on_sample, watcher, *sample),
+            on_status=lambda text: GLib.idle_add(self._on_camera_status, watcher, text),
             after=self._previous_watcher,
         )
-        self._watcher.start()
+        watcher.start()
 
     def _stop_watching(self) -> None:
         if self._watcher:
@@ -113,16 +122,20 @@ class Daemon:
 
     # -- camera thread results (delivered on the main loop) ------------------
 
-    def _on_camera_status(self, text: str) -> bool:
-        self.camera_status = text
-        self._publish()
+    def _on_camera_status(self, watcher: Watcher, text: str) -> bool:
+        if watcher is self._watcher:
+            self.camera_status = text
+            self._publish()
         return False
 
-    def _on_sample(self, posture: Posture | None, at: float, present: bool) -> bool:
-        if self.paused:
+    def _on_sample(
+        self, watcher: Watcher, posture: Posture | None, at: float, present: bool
+    ) -> bool:
+        if watcher is not self._watcher:
             return False
         if self._calibration is not None:
-            self._calibration.add(posture, at)
+            if self.camera_status == "watching":  # the run starts once the camera delivers
+                self._calibration.add(posture, at)
             if self._calibration.done(at):
                 self._finish_calibration(self._calibration)
             return False
@@ -183,6 +196,8 @@ class Daemon:
             notify(f"Could not save settings: {error}")
 
     def _preview_glow(self) -> None:
+        if self._calibration is not None:
+            return  # the glow is busy marking the calibration
         self.glow.style = self._settings.config.glow if self._settings else self.config.glow
         self.glow.show(0.6)
         self._preview_until = time.monotonic() + _PREVIEW_SECONDS
@@ -197,7 +212,7 @@ class Daemon:
             return
         self.paused = paused
         self._calibration = None
-        self.judge.reset()
+        self._reset_judge()
         self.glow.hide()
         if paused:
             self._stop_watching()  # frees the webcam for other apps
@@ -211,14 +226,16 @@ class Daemon:
         if self._calibration is not None:
             return
         self._set_paused(False)
-        calibration = self._calibration = Calibration(time.monotonic())
+        calibration = self._calibration = Calibration(self.config.fps)
         if self._watcher:
             self._watcher.fps = self.config.fps
         self.glow.show(0.4, _CALIBRATION_COLOR)
         notify("Sit upright and hold still for a few seconds…")
-        # Normally a sample ends the run; this covers a camera that sends none.
+        # Normally a sample ends the run; this covers a camera that never starts.
         GLib.timeout_add(
-            int((calibration.duration + 1.0) * 1000), self._finish_calibration, calibration
+            int((calibration.duration + _CAMERA_START_SECONDS) * 1000),
+            self._finish_calibration,
+            calibration,
         )
         self._publish()
 
@@ -228,13 +245,15 @@ class Daemon:
         self._calibration = None
         self.glow.hide()
         baseline = calibration.result()
-        if baseline is None:
+        if calibration.started is None:
+            notify(f"Calibration failed: no picture from the camera ({self.camera_status}).")
+        elif baseline is None:
             notify("Calibration failed: could not see your head and both shoulders.")
         else:
             save_baseline(baseline)
             self.judge.baseline = baseline
             notify("Calibrated. This is now your good posture.")
-        self.judge.reset()
+        self._reset_judge()
         self._publish()
         return False
 
@@ -249,6 +268,9 @@ class Daemon:
             notify(f"Config not applied: {error}")
             return True
         self._apply_config(new)
+        if self._settings:
+            # Its sliders now show old values; reopening picks up the new ones.
+            self._settings.close()
         log.info("config reloaded")
         return True
 

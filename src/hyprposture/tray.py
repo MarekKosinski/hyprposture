@@ -26,6 +26,8 @@ _ITEM_XML = """
   <property name="Status" type="s" access="read"/>
   <property name="IconName" type="s" access="read"/>
   <property name="IconPixmap" type="a(iiay)" access="read"/>
+  <property name="AttentionIconName" type="s" access="read"/>
+  <property name="AttentionIconPixmap" type="a(iiay)" access="read"/>
   <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
   <property name="ItemIsMenu" type="b" access="read"/>
   <property name="Menu" type="o" access="read"/>
@@ -34,6 +36,7 @@ _ITEM_XML = """
   <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
   <signal name="NewIcon"/>
+  <signal name="NewAttentionIcon"/>
   <signal name="NewToolTip"/>
   <signal name="NewTitle"/>
   <signal name="NewStatus"><arg type="s"/></signal>
@@ -134,6 +137,8 @@ class Tray:
         self._state = "no-camera"
         self._label = "Starting…"
         self._detail = ""
+        self._pixmap_key = None
+        self._pixmap = None
         self._revision = 1
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self._name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
@@ -153,17 +158,18 @@ class Tray:
     def update(self, state: str, label: str, detail: str = "") -> None:
         """Show a new state. `label` words it for the tooltip and menu;
         `detail` is a second menu line (today's totals)."""
-        self._detail = detail  # read when the menu opens; no need to announce it
-        if (state, label) == (self._state, self._label):
+        changed = (state, label) != (self._state, self._label)
+        if not changed and detail == self._detail:
             return
-        self._state, self._label = state, label
+        self._state, self._label, self._detail = state, label, detail
+        if changed:
+            for signal in ("NewIcon", "NewAttentionIcon", "NewToolTip"):
+                self._bus.emit_signal(None, _ITEM_PATH, _ITEM_IFACE, signal, None)
+            status = "NeedsAttention" if state == "slouching" else "Active"
+            self._bus.emit_signal(
+                None, _ITEM_PATH, _ITEM_IFACE, "NewStatus", GLib.Variant("(s)", (status,))
+            )
         self._revision += 1
-        for signal in ("NewIcon", "NewToolTip"):
-            self._bus.emit_signal(None, _ITEM_PATH, _ITEM_IFACE, signal, None)
-        status = "NeedsAttention" if state == "slouching" else "Active"
-        self._bus.emit_signal(
-            None, _ITEM_PATH, _ITEM_IFACE, "NewStatus", GLib.Variant("(s)", (status,))
-        )
         self._bus.emit_signal(
             None,
             _MENU_PATH,
@@ -189,25 +195,32 @@ class Tray:
 
     # -- the icon ------------------------------------------------------------
 
-    def _pixmaps(self) -> list[tuple[int, int, bytes]]:
-        color = icon_color(self._state, self.warning_color)
-        return [(size, size, render_icon(size, color)) for size in (24, 48)]
+    def _pixmaps(self) -> GLib.Variant:
+        # Rendering is slow in Python and the tray asks often, so keep the result.
+        key = (self._state, self.warning_color)
+        if key != self._pixmap_key:
+            color = icon_color(*key)
+            icons = [(size, size, render_icon(size, color)) for size in (24, 48)]
+            self._pixmap_key, self._pixmap = key, GLib.Variant("a(iiay)", icons)
+        return self._pixmap
 
     def _item_property(self, _bus, _sender, _path, _iface, name):
-        values = {
+        slouching = self._state == "slouching"
+        if name in ("IconPixmap", "AttentionIconPixmap"):
+            return self._pixmaps()
+        if name == "ToolTip":
+            return GLib.Variant("(sa(iiay)ss)", ("", [], "hyprposture", self._label))
+        if name == "Status":
+            return GLib.Variant("s", "NeedsAttention" if slouching else "Active")
+        return {
             "Category": GLib.Variant("s", "ApplicationStatus"),
             "Id": GLib.Variant("s", "hyprposture"),
             "Title": GLib.Variant("s", "hyprposture"),
-            "Status": GLib.Variant(
-                "s", "NeedsAttention" if self._state == "slouching" else "Active"
-            ),
             "IconName": GLib.Variant("s", ""),
-            "IconPixmap": GLib.Variant("a(iiay)", self._pixmaps()),
-            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "hyprposture", self._label)),
+            "AttentionIconName": GLib.Variant("s", ""),
             "ItemIsMenu": GLib.Variant("b", False),
             "Menu": GLib.Variant("o", _MENU_PATH),
-        }
-        return values.get(name)
+        }.get(name)
 
     def _item_call(self, _bus, _sender, _path, _iface, method, _params, invocation) -> None:
         invocation.return_value(None)
