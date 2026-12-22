@@ -15,7 +15,9 @@ class LM:
     visibility: float = 1.0
 
 
-def person(cx=0.5, shoulder_y=0.7, shoulder_w=0.4, head_up=0.2, face_w=0.17, scale=1.0, tilt_px=0.0):
+def person(
+    cx=0.5, shoulder_y=0.7, shoulder_w=0.4, head_up=0.2, face_w=0.17, scale=1.0, tilt_px=0.0
+):
     """Landmarks for a person facing the camera (normalised coordinates)."""
     lms = [LM(visibility=0.0) for _ in range(33)]
     sw, up, fw = shoulder_w * scale, head_up * scale, face_w * scale

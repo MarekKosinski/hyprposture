@@ -48,7 +48,9 @@ class Strain:
 
     @property
     def cause(self) -> str:
-        return max(("neck", self.neck), ("lean", self.lean), ("tilt", self.tilt), key=lambda p: p[1])[0]
+        return max(
+            ("neck", self.neck), ("lean", self.lean), ("tilt", self.tilt), key=lambda p: p[1]
+        )[0]
 
 
 def strain(baseline: Posture, now: Posture, limits: Limits) -> Strain:

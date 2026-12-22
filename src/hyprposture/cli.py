@@ -6,11 +6,12 @@ import argparse
 import json
 import logging
 import os
-import socket
 import sys
 
 from hyprposture import __version__
 from hyprposture.config import socket_path
+from hyprposture.ipc import ask
+from hyprposture.status import describe, headline
 
 _ICONS = {
     "good": "󰋑",
@@ -22,42 +23,6 @@ _ICONS = {
     "uncalibrated": "󰀦",
     "no-camera": "󰗟",
 }
-
-
-def _ask(command: str):
-    """Send a command to the daemon; yield each JSON reply line."""
-    with socket.socket(socket.AF_UNIX) as conn:
-        conn.connect(str(socket_path()))
-        conn.sendall(command.encode() + b"\n")
-        with conn.makefile() as replies:
-            for line in replies:
-                yield json.loads(line)
-
-
-def describe(status: dict) -> str:
-    """One line of plain text for a status snapshot."""
-    state = status["state"]
-    if state == "no-camera":
-        return f"no camera: {status['camera']}"
-    posture, baseline, limits = status.get("posture"), status.get("baseline"), status["limits"]
-    if state == "obscured":
-        return "obscured: can't see your head and both shoulders"
-    if not posture or state in ("paused", "calibrating"):
-        return state
-    if not baseline:
-        return (
-            f"{state:<12} neck {posture['neck']:.3f}  face {posture['face']:.3f}  "
-            f"tilt {posture['tilt']:+.1f}°"
-        )
-    neck = (baseline["neck"] - posture["neck"]) / baseline["neck"] * 100
-    lean = (posture["face"] - baseline["face"]) / baseline["face"] * 100
-    tilt = posture["tilt"] - baseline["tilt"]
-    return (
-        f"{state:<12} "
-        f"neck drop {neck:+4.0f}% (limit {limits['neck_drop'] * 100:.0f}%)   "
-        f"lean in {lean:+4.0f}% (limit {limits['lean_in'] * 100:.0f}%)   "
-        f"tilt {tilt:+5.1f}° (limit {limits['tilt']:.0f}°)"
-    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -90,13 +55,17 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "watch":
-            for update in _ask("watch"):
+            for update in ask(socket_path(), "watch"):
                 print(describe(update), flush=True)
             return 0
-        reply = next(_ask(args.command))
+        reply = next(ask(socket_path(), args.command))
     except (FileNotFoundError, ConnectionRefusedError):
         if args.command == "status" and args.waybar:
-            print(json.dumps({"text": "", "class": "stopped", "tooltip": "hyprposture is not running"}))
+            print(
+                json.dumps(
+                    {"text": "", "class": "stopped", "tooltip": "hyprposture is not running"}
+                )
+            )
             return 0
         print("hyprposture is not running (start it with: hyprposture)", file=sys.stderr)
         return 1
@@ -109,11 +78,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "status" and args.json:
         print(json.dumps(reply, indent=2))
     elif args.command == "status" and args.waybar:
-        print(json.dumps({
-            "text": _ICONS.get(reply["state"], "?"),
-            "class": reply["state"],
-            "tooltip": f"Posture: {describe(reply).strip()}",
-        }))
+        print(
+            json.dumps(
+                {
+                    "text": _ICONS.get(reply["state"], "?"),
+                    "class": reply["state"],
+                    "tooltip": f"hyprposture: {headline(reply)}",
+                }
+            )
+        )
     elif args.command == "status":
         print(describe(reply).strip())
     elif args.command == "calibrate":

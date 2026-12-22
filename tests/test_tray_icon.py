@@ -3,7 +3,8 @@ import pytest
 pytest.importorskip("gi")
 pytest.importorskip("cairo")
 
-from hyprposture.tray import LABELS, icon_color, render_icon  # noqa: E402
+from hyprposture.status import LABELS
+from hyprposture.tray import icon_color, render_icon  # noqa: E402
 
 RED = (0.9, 0.2, 0.1)
 
@@ -27,5 +28,14 @@ def test_state_colours_and_labels():
     assert icon_color("slouching", RED) == (*RED, 1.0)
     assert icon_color("good", RED) != icon_color("slouching", RED)
     assert icon_color("uncalibrated", RED) == icon_color("no-camera", RED)
-    for state in ("good", "slouching", "away", "paused", "calibrating", "uncalibrated", "no-camera"):
-        assert state in LABELS
+    states = (
+        "good",
+        "slouching",
+        "away",
+        "obscured",
+        "paused",
+        "calibrating",
+        "uncalibrated",
+        "no-camera",
+    )
+    assert set(states) == set(LABELS)

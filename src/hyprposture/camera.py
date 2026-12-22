@@ -6,8 +6,8 @@ import logging
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from hyprposture.config import model_dir
 from hyprposture.metrics import Posture, measure

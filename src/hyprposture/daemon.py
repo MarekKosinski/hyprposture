@@ -1,25 +1,24 @@
-"""The long-running process: camera in, verdict out, glow and control socket."""
+"""The long-running process: wires camera, judge, glow, tray and socket together.
+
+Everything here runs on the GLib main loop. The camera and socket threads
+hand their work over with `GLib.idle_add`.
+"""
 
 from __future__ import annotations
 
-import json
 import logging
-import os
-import queue
-import shutil
 import signal
-import socket
-import socketserver
 import subprocess
 import threading
 import time
-from dataclasses import asdict
 
-from hyprposture import overlay  # must be imported before anything loads GTK
+from hyprposture import overlay  # isort: skip  (must come before anything loads GTK)
+from gi.repository import GLib
+
+from hyprposture import ipc, status
 from hyprposture.calibration import Calibration
 from hyprposture.camera import Watcher
 from hyprposture.config import (
-    Config,
     ConfigError,
     config_path,
     load_baseline,
@@ -29,48 +28,37 @@ from hyprposture.config import (
 )
 from hyprposture.judge import AWAY, SLOUCHING, Judge, Verdict
 from hyprposture.metrics import Posture
+from hyprposture.notify import notify
 from hyprposture.tray import Tray
-
-from gi.repository import GLib  # noqa: E402
 
 log = logging.getLogger(__name__)
 
-_AWAY_FPS = 1.0  # nobody is there: look less often
 _CALIBRATION_COLOR = (0.25, 0.55, 1.0)
-COMMANDS = ("status", "calibrate", "pause", "resume", "toggle", "quit")
-
-
-def notify(message: str) -> None:
-    if shutil.which("notify-send"):
-        subprocess.Popen(
-            ["notify-send", "-a", "hyprposture", "-t", "4000",
-             "-h", "string:x-canonical-private-synchronous:hyprposture",
-             "hyprposture", message],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+_AWAY_FPS = 1.0  # nobody is there: look less often
 
 
 class Daemon:
     def __init__(self) -> None:
         self.config = load_config()
-        self._config_mtime = self._mtime()
+        self._config_mtime = _mtime()
         self.judge = Judge(load_baseline(), self.config.limits, self.config.timing)
+        self.verdict = Verdict(state=self.judge.update(None, time.monotonic()).state)
         self.glow = overlay.Glow(self.config.glow)
         self.loop = GLib.MainLoop()
         self.paused = False
         self.camera_status = "starting"
-        self.verdict = Verdict(state=self.judge.update(None, time.monotonic()).state)
         self._watcher: Watcher | None = None
         self._previous_watcher: Watcher | None = None
         self._calibration: Calibration | None = None
-        self._subscribers: list[queue.Queue] = []
+        self._server: ipc.Server | None = None
         self._tray: Tray | None = None
-        self._lock = threading.Lock()
 
     # -- lifecycle ---------------------------------------------------------
 
     def run(self) -> None:
-        server = _serve(self)
+        self._server = ipc.Server(
+            socket_path(), lambda command: _on_main_loop(self.handle, command)
+        )
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._quit)
         GLib.timeout_add_seconds(2, self._reload_config_if_changed)
@@ -87,8 +75,7 @@ class Daemon:
             self._stop_watching()
             if self._previous_watcher:
                 self._previous_watcher.join(5)  # let it release the camera
-            server.shutdown()
-            socket_path().unlink(missing_ok=True)
+            self._server.close()
 
     def _quit(self) -> bool:
         self.loop.quit()
@@ -140,8 +127,8 @@ class Daemon:
 
     def handle(self, command: str) -> dict:
         if command == "calibrate":
-            return self._calibrate()
-        if command in ("pause", "resume", "toggle"):
+            self._calibrate()
+        elif command in ("pause", "resume", "toggle"):
             self._set_paused(not self.paused if command == "toggle" else command == "pause")
         elif command == "quit":
             GLib.idle_add(self._quit)
@@ -149,8 +136,11 @@ class Daemon:
 
     def _on_tray_action(self, action: str) -> None:
         if action == "settings":
-            subprocess.Popen(["xdg-open", str(config_path())],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(
+                ["xdg-open", str(config_path())],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         else:
             self.handle(action)
 
@@ -169,9 +159,9 @@ class Daemon:
             self._start_watching()
         self._publish()
 
-    def _calibrate(self) -> dict:
+    def _calibrate(self) -> None:
         if self._calibration is not None:
-            return self.snapshot()
+            return
         self._set_paused(False)
         calibration = self._calibration = Calibration(time.monotonic())
         if self._watcher:
@@ -183,7 +173,6 @@ class Daemon:
             int((calibration.duration + 1.0) * 1000), self._finish_calibration, calibration
         )
         self._publish()
-        return self.snapshot()
 
     def _finish_calibration(self, calibration: Calibration) -> bool:
         if self._calibration is not calibration:
@@ -203,14 +192,8 @@ class Daemon:
 
     # -- config --------------------------------------------------------------
 
-    def _mtime(self) -> float:
-        try:
-            return config_path().stat().st_mtime
-        except OSError:
-            return 0.0
-
     def _reload_config_if_changed(self) -> bool:
-        mtime = self._mtime()
+        mtime = _mtime()
         if mtime == self._config_mtime:
             return True
         self._config_mtime = mtime
@@ -234,50 +217,28 @@ class Daemon:
     # -- status --------------------------------------------------------------
 
     def snapshot(self) -> dict:
-        if self.paused:
-            state = "paused"
-        elif self._calibration is not None:
-            state = "calibrating"
-        elif self.camera_status != "watching":
-            state = "no-camera"
-        else:
-            state = self.verdict.state
-        verdict = self.verdict
-        return {
-            "state": state,
-            "camera": self.camera_status,
-            "level": round(verdict.level, 3),
-            "cause": verdict.strain.cause if verdict.state == SLOUCHING else None,
-            "strain": asdict(verdict.strain),
-            "posture": asdict(verdict.posture) if verdict.posture else None,
-            "baseline": asdict(self.judge.baseline) if self.judge.baseline else None,
-            "limits": asdict(self.judge.limits),
-        }
-
-    def subscribe(self) -> queue.Queue:
-        q: queue.Queue = queue.Queue(maxsize=50)
-        with self._lock:
-            self._subscribers.append(q)
-        return q
-
-    def unsubscribe(self, q: queue.Queue) -> None:
-        with self._lock:
-            if q in self._subscribers:
-                self._subscribers.remove(q)
+        return status.snapshot(
+            self.verdict,
+            self.judge.baseline,
+            self.judge.limits,
+            camera=self.camera_status,
+            paused=self.paused,
+            calibrating=self._calibration is not None,
+        )
 
     def _publish(self) -> None:
         snapshot = self.snapshot()
         if self._tray:
-            self._tray.set_state(snapshot["state"])
-        with self._lock:
-            for q in self._subscribers:
-                try:
-                    q.put_nowait(snapshot)
-                except queue.Full:
-                    pass
+            self._tray.update(snapshot["state"], status.headline(snapshot))
+        if self._server:
+            self._server.subscribers.publish(snapshot)
 
 
-# -- control socket ----------------------------------------------------------
+def _mtime() -> float:
+    try:
+        return config_path().stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _on_main_loop(function, *args):
@@ -299,58 +260,8 @@ def _on_main_loop(function, *args):
     return box.get("value", {"error": "timed out"})
 
 
-class _Handler(socketserver.StreamRequestHandler):
-    def handle(self) -> None:
-        daemon: Daemon = self.server.daemon  # type: ignore[attr-defined]
-        command = self.rfile.readline().decode(errors="replace").strip()
-        try:
-            if command == "watch":
-                updates = daemon.subscribe()
-                try:
-                    self._send(_on_main_loop(daemon.snapshot))
-                    while True:
-                        self._send(updates.get())
-                finally:
-                    daemon.unsubscribe(updates)
-            elif command in COMMANDS:
-                self._send(_on_main_loop(daemon.handle, command))
-            else:
-                self._send({"error": f"unknown command {command!r}"})
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-
-    def _send(self, payload: dict) -> None:
-        self.wfile.write(json.dumps(payload).encode() + b"\n")
-        self.wfile.flush()
-
-
-class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-
-
-def already_running() -> bool:
-    try:
-        with socket.socket(socket.AF_UNIX) as probe:
-            probe.settimeout(1)
-            probe.connect(str(socket_path()))
-        return True
-    except OSError:
-        return False
-
-
-def _serve(daemon: Daemon) -> _Server:
-    path = socket_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.unlink(missing_ok=True)
-    server = _Server(str(path), _Handler)
-    os.chmod(path, 0o600)
-    server.daemon = daemon  # type: ignore[attr-defined]
-    threading.Thread(target=server.serve_forever, name="hyprposture-socket", daemon=True).start()
-    return server
-
-
 def run() -> int:
-    if already_running():
+    if ipc.is_served(socket_path()):
         print("hyprposture is already running")
         return 1
     try:

@@ -1,7 +1,15 @@
 import pytest
 
 from hyprposture.judge import (
-    AWAY, GOOD, OBSCURED, SLOUCHING, UNCALIBRATED, Judge, Limits, Timing, strain,
+    AWAY,
+    GOOD,
+    OBSCURED,
+    SLOUCHING,
+    UNCALIBRATED,
+    Judge,
+    Limits,
+    Timing,
+    strain,
 )
 from hyprposture.metrics import Posture
 

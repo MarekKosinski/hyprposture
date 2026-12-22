@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
-from typing import Callable
+from collections.abc import Callable
 
 import cairo
 from gi.repository import Gio, GLib
@@ -74,23 +74,14 @@ _MENU_XML = """
 </interface></node>
 """
 
-LABELS = {
-    "good": "Posture is good",
-    "slouching": "Slouching",
-    "away": "Nobody in view",
-    "obscured": "Can't see your head and both shoulders",
-    "paused": "Paused",
-    "calibrating": "Calibrating…",
-    "uncalibrated": "Not calibrated yet",
-    "no-camera": "Camera unavailable",
-}
-
 # Menu item ids.
 _STATUS, _TOGGLE, _CALIBRATE, _SETTINGS, _QUIT = 1, 2, 3, 4, 5
 _ACTIONS = {_TOGGLE: "toggle", _CALIBRATE: "calibrate", _SETTINGS: "settings", _QUIT: "quit"}
 
 
-def icon_color(state: str, warning: tuple[float, float, float]) -> tuple[float, float, float, float]:
+def icon_color(
+    state: str, warning: tuple[float, float, float]
+) -> tuple[float, float, float, float]:
     if state == "slouching":
         return (*warning, 1.0)
     if state in ("uncalibrated", "no-camera", "obscured"):
@@ -135,10 +126,13 @@ def render_icon(size: int, color: tuple[float, float, float, float]) -> bytes:
 class Tray:
     """`on_action` receives "toggle", "calibrate", "settings" or "quit"."""
 
-    def __init__(self, on_action: Callable[[str], None], warning_color: tuple[float, float, float]) -> None:
+    def __init__(
+        self, on_action: Callable[[str], None], warning_color: tuple[float, float, float]
+    ) -> None:
         self._on_action = on_action
         self.warning_color = warning_color
         self._state = "no-camera"
+        self._label = "Starting…"
         self._revision = 1
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self._name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
@@ -147,16 +141,19 @@ class Tray:
         menu = Gio.DBusNodeInfo.new_for_xml(_MENU_XML).interfaces[0]
         self._bus.register_object(_ITEM_PATH, item, self._item_call, self._item_property, None)
         self._bus.register_object(_MENU_PATH, menu, self._menu_call, self._menu_property, None)
-        Gio.bus_own_name_on_connection(self._bus, self._name, Gio.BusNameOwnerFlags.NONE, None, None)
+        Gio.bus_own_name_on_connection(
+            self._bus, self._name, Gio.BusNameOwnerFlags.NONE, None, None
+        )
         # Register now and again whenever the bar (the tray host) restarts.
         Gio.bus_watch_name_on_connection(
             self._bus, _WATCHER, Gio.BusNameWatcherFlags.NONE, self._register, None
         )
 
-    def set_state(self, state: str) -> None:
-        if state == self._state:
+    def update(self, state: str, label: str) -> None:
+        """Show a new state; `label` is its wording for the tooltip and menu."""
+        if (state, label) == (self._state, self._label):
             return
-        self._state = state
+        self._state, self._label = state, label
         self._revision += 1
         for signal in ("NewIcon", "NewToolTip"):
             self._bus.emit_signal(None, _ITEM_PATH, _ITEM_IFACE, signal, None)
@@ -165,13 +162,26 @@ class Tray:
             None, _ITEM_PATH, _ITEM_IFACE, "NewStatus", GLib.Variant("(s)", (status,))
         )
         self._bus.emit_signal(
-            None, _MENU_PATH, _MENU_IFACE, "LayoutUpdated", GLib.Variant("(ui)", (self._revision, 0))
+            None,
+            _MENU_PATH,
+            _MENU_IFACE,
+            "LayoutUpdated",
+            GLib.Variant("(ui)", (self._revision, 0)),
         )
 
     def _register(self, *_args) -> None:
         self._bus.call(
-            _WATCHER, "/StatusNotifierWatcher", _WATCHER, "RegisterStatusNotifierItem",
-            GLib.Variant("(s)", (self._name,)), None, Gio.DBusCallFlags.NONE, -1, None, None, None,
+            _WATCHER,
+            "/StatusNotifierWatcher",
+            _WATCHER,
+            "RegisterStatusNotifierItem",
+            GLib.Variant("(s)", (self._name,)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            -1,
+            None,
+            None,
+            None,
         )
 
     # -- the icon ------------------------------------------------------------
@@ -181,15 +191,16 @@ class Tray:
         return [(size, size, render_icon(size, color)) for size in (24, 48)]
 
     def _item_property(self, _bus, _sender, _path, _iface, name):
-        label = LABELS.get(self._state, self._state)
         values = {
             "Category": GLib.Variant("s", "ApplicationStatus"),
             "Id": GLib.Variant("s", "hyprposture"),
             "Title": GLib.Variant("s", "hyprposture"),
-            "Status": GLib.Variant("s", "NeedsAttention" if self._state == "slouching" else "Active"),
+            "Status": GLib.Variant(
+                "s", "NeedsAttention" if self._state == "slouching" else "Active"
+            ),
             "IconName": GLib.Variant("s", ""),
             "IconPixmap": GLib.Variant("a(iiay)", self._pixmaps()),
-            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "hyprposture", label)),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "hyprposture", self._label)),
             "ItemIsMenu": GLib.Variant("b", False),
             "Menu": GLib.Variant("o", _MENU_PATH),
         }
@@ -207,7 +218,7 @@ class Tray:
     def _items(self) -> list[tuple[int, dict]]:
         text = lambda label: {"label": GLib.Variant("s", label)}  # noqa: E731
         separator = {"type": GLib.Variant("s", "separator")}
-        status = text(LABELS.get(self._state, self._state))
+        status = text(self._label)
         status["enabled"] = GLib.Variant("b", False)
         return [
             (_STATUS, status),

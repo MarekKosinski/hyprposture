@@ -8,9 +8,10 @@ person shifts sideways, or sits closer to or further from the camera.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from statistics import median
-from typing import Iterable, Protocol, Sequence
+from typing import Protocol
 
 # MediaPipe pose landmark indices.
 LEFT_EAR = 7

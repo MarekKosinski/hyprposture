@@ -128,12 +128,13 @@ Your calibrated posture is stored in `~/.local/state/hyprposture/baseline.toml`.
 
 ```sh
 uv venv --system-site-packages && uv pip install -e '.[dev]'
-.venv/bin/pytest
+.venv/bin/pytest && .venv/bin/ruff check .
 ```
 
-`metrics.py` (geometry) and `judge.py` (timing and thresholds) are pure Python
-and covered by tests; `camera.py`, `overlay.py` and `daemon.py` are the thin
-I/O around them.
+The logic is pure Python and covered by tests: `metrics.py` (geometry),
+`judge.py` (thresholds and timing), `calibration.py`, `status.py` and `ipc.py`
+(the control socket). `camera.py`, `overlay.py` and `tray.py` are the thin I/O
+around them, and `daemon.py` wires everything together on the GLib main loop.
 
 ## Credits
 

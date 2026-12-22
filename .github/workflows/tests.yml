@@ -9,5 +9,6 @@ jobs:
         with:
           python-version: "3.12"
       # The tested modules are pure Python; GTK and MediaPipe are not needed.
-      - run: pip install pytest
+      - run: pip install pytest ruff
+      - run: ruff check . && ruff format --check .
       - run: PYTHONPATH=src pytest -q

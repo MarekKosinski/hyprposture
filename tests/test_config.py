@@ -19,7 +19,7 @@ def test_default_file_matches_built_in_defaults():
 
 def test_overrides():
     config = parse_config(
-        '[camera]\ndevice = 2\nfps = 10\n[detection]\nneck_drop = 0.2\ntilt = 0\ndelay = 6\n'
+        "[camera]\ndevice = 2\nfps = 10\n[detection]\nneck_drop = 0.2\ntilt = 0\ndelay = 6\n"
         '[glow]\ncolor = "#00ff80"\nstrength = 1\n'
     )
     assert config.device == "/dev/video2"
