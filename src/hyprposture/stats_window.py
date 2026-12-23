@@ -1,4 +1,4 @@
-"""Statistics window: headline figures and charts by day, week, month or year."""
+"""Statistics window: headline figures, and charts of today by the hour or of past periods."""
 
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import GLib, Gtk, PangoCairo  # noqa: E402
 
-from hyprposture.history import Day, duration, since, timeline  # noqa: E402
+from hyprposture.history import Day, duration, run_length, since, timeline  # noqa: E402
 
 _REFRESH_SECONDS = 60
 _CAUSES = {"neck": "head sinking", "lean": "leaning in", "tilt": "leaning sideways"}
 # (key, button label, how many periods to show)
 _VIEWS = (
+    ("hour", "Today", 24),
     ("day", "Days", 30),
     ("week", "Weeks", 26),
     ("month", "Months", 24),
@@ -45,7 +46,15 @@ def period_name(start: date, by: str, long: bool = False) -> str:
 
 def describe_period(start: date, by: str, day: Day | None) -> str:
     """Tooltip text for one bar."""
-    name = period_name(start, by, long=True)
+    return describe(period_name(start, by, long=True), day)
+
+
+def describe_hour(hour: int, day: Day | None) -> str:
+    """Tooltip text for one hour of today."""
+    return describe(f"{hour:02d}:00 to {hour + 1:02d}:00", day)
+
+
+def describe(name: str, day: Day | None) -> str:
     if day is None or day.upright is None:
         return f"{name}\nNothing recorded"
     slouches = "1 slouch" if day.slouches == 1 else f"{day.slouches} slouches"
@@ -54,6 +63,8 @@ def describe_period(start: date, by: str, day: Day | None) -> str:
         lines[-1] += f" ({day.slouches_per_hour:.1f} per hour)"
     if day.main_cause:
         lines.append(f"Mostly {_CAUSES[day.main_cause]}")
+    if day.best > 0:
+        lines.append(f"Longest run without a slouch: {run_length(day.best)}")
     return "\n".join(lines)
 
 
@@ -89,6 +100,9 @@ class ColumnChart(Gtk.DrawingArea):
         motion.connect("motion", lambda _c, x, _y: self._set_hover(self._index_at(x)))
         motion.connect("leave", lambda _c: self._set_hover(None))
         self.add_controller(motion)
+
+    def set_scale(self, format_value: Callable[[float], str], top: float | None = None) -> None:
+        self._format, self._fixed_top = format_value, top
 
     def set_data(self, labels: list[str], tooltips: list[str], values: list[float | None]) -> None:
         self._labels, self._tooltips, self._values = labels, tooltips, values
@@ -185,12 +199,18 @@ class ColumnChart(Gtk.DrawingArea):
 
 
 class StatsWindow(Gtk.Window):
-    """`get_days()` returns the history as {iso date: totals}; it is re-read every minute."""
+    """`get_days()` returns the history as {iso date: totals} and `get_hours()`
+    today as {"09": totals}; both are re-read every minute."""
 
-    def __init__(self, get_days: Callable[[], dict[str, dict]]) -> None:
+    def __init__(
+        self,
+        get_days: Callable[[], dict[str, dict]],
+        get_hours: Callable[[], dict[str, dict]] = dict,
+    ) -> None:
         super().__init__(title="hyprposture statistics")
         self._get_days = get_days
-        self._by, self._count = _VIEWS[0][0], _VIEWS[0][2]
+        self._get_hours = get_hours
+        self._by, self._count = "day", 30
         self.set_default_size(760, 640)
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -240,9 +260,9 @@ class StatsWindow(Gtk.Window):
             button = Gtk.ToggleButton(label=label)
             if first is None:
                 first = button
-                button.set_active(True)
             else:
                 button.set_group(first)
+            button.set_active(by == self._by)
             button.connect("toggled", self._on_view, by, count)
             switch.append(button)
         column.append(switch)
@@ -250,9 +270,11 @@ class StatsWindow(Gtk.Window):
         self._upright = ColumnChart(lambda v: f"{v * 100:.0f}%", top=1.0)
         self._rate = ColumnChart(lambda v: f"{v:g}")
         self._watched = ColumnChart(lambda v: f"{v:g} h")
+        self._best = ColumnChart(lambda v: f"{v:g}")
         for title, chart in (
             ("Time upright", self._upright),
             ("Slouches per hour", self._rate),
+            ("Longest run without a slouch, minutes", self._best),
             ("Hours watched", self._watched),
         ):
             heading = Gtk.Label(label=title, xalign=0)
@@ -260,6 +282,7 @@ class StatsWindow(Gtk.Window):
             heading.set_margin_top(12)
             column.append(heading)
             column.append(chart)
+        self._watched_heading = heading
 
         self._timer = GLib.timeout_add_seconds(_REFRESH_SECONDS, self._refresh)
         self.connect("close-request", self._on_close)
@@ -285,11 +308,30 @@ class StatsWindow(Gtk.Window):
                 figure.set_label(f"{total.upright * 100:.0f}%")
                 detail.set_label(f"upright over {duration(total.watched)}")
 
-        periods = timeline(days, self._by, self._count)
-        labels = [period_name(start, self._by) for start, _ in periods]
-        tips = [describe_period(start, self._by, day) for start, day in periods]
-        recorded = [day if day and day.upright is not None else None for _, day in periods]
+        if self._by == "hour":
+            hours = {int(hour): Day(**value) for hour, value in self._get_hours().items()}
+            totals = [hours.get(hour) for hour in range(24)]
+            labels = [f"{hour:02d}" for hour in range(24)]
+            tips = [describe_hour(hour, day) for hour, day in enumerate(totals)]
+            # Within one hour, minutes read better than fractions of an hour.
+            self._watched_heading.set_label("Minutes watched")
+            self._watched.set_scale(lambda v: f"{v:g}", top=60.0)
+            per_unit = 60
+        else:
+            periods = timeline(days, self._by, self._count)
+            totals = [day for _, day in periods]
+            labels = [period_name(start, self._by) for start, _ in periods]
+            tips = [describe_period(start, self._by, day) for start, day in periods]
+            self._watched_heading.set_label("Hours watched")
+            self._watched.set_scale(lambda v: f"{v:g} h")
+            per_unit = 3600
+        recorded = [day if day and day.upright is not None else None for day in totals]
         self._upright.set_data(labels, tips, [d.upright if d else None for d in recorded])
         self._rate.set_data(labels, tips, [d.slouches_per_hour if d else None for d in recorded])
-        self._watched.set_data(labels, tips, [d.watched / 3600 if d else None for d in recorded])
+        self._best.set_data(
+            labels, tips, [d.best / 60 if d and d.best > 0 else None for d in recorded]
+        )
+        self._watched.set_data(
+            labels, tips, [d.watched / per_unit if d else None for d in recorded]
+        )
         return True

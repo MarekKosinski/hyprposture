@@ -44,7 +44,7 @@ def test_drifts_are_in_the_limits_own_units():
 def test_dragging_a_slider_reports_one_settled_change():
     changes, previews = [], []
     window = SettingsWindow(Config(), changes.append, lambda c: None, lambda: previews.append(1))
-    neck, lean, tilt, delay, release, strength, width = scales(window)
+    neck, lean, tilt, delay, release, praise, strength, width = scales(window)
     for value in (0.2, 0.25, 0.3):  # a drag fires repeatedly
         neck.set_value(value)
     settle()
@@ -58,6 +58,10 @@ def test_dragging_a_slider_reports_one_settled_change():
     assert changes[-1].timing.delay == 7.5
     assert changes[-1].glow.strength == pytest.approx(0.8)
     assert changes[-1].limits.neck_drop == pytest.approx(0.3)  # earlier edits are kept
+
+    praise.set_value(0)
+    settle()
+    assert changes[-1].praise_every == 0
     assert previews == [1]  # only the glow edit asks for a preview
     window.destroy()
 

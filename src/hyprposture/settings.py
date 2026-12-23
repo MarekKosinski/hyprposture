@@ -31,6 +31,10 @@ def _seconds(value: float) -> str:
     return f"{value:.1f} s"
 
 
+def _minutes(value: float) -> str:
+    return f"{value:.0f} min"
+
+
 # (key, title, explanation, slider max, slider step, formatter)
 _CHECKS = (
     ("neck_drop", "Head sinking", "Rounded back, head dropping towards your shoulders",
@@ -179,6 +183,22 @@ class SettingsWindow(Gtk.Window):
             )  # fmt: skip
         )
 
+        # -- praise ----------------------------------------------------------
+        column.append(self._heading("Praise"))
+        column.append(
+            self._slider_row(
+                "Tell me I'm doing well every",
+                "A notification each time you have sat well this long without a slouch. "
+                "Drag to 0 to turn it off.",
+                config.praise_every,
+                0,
+                60,
+                1,
+                _minutes,
+                lambda v: self._edit(praise_every=v),
+            )  # fmt: skip
+        )
+
         # -- glow ------------------------------------------------------------
         column.append(self._heading("Glow"))
         column.append(
@@ -259,7 +279,7 @@ class SettingsWindow(Gtk.Window):
         top = Gtk.Box(spacing=12)
         name = Gtk.Label(label=title, xalign=0, hexpand=True)
         name.set_tooltip_text(explanation)
-        shown = Gtk.Label(label=fmt(value), xalign=1)
+        shown = Gtk.Label(label=fmt(value) if value > 0 or low > 0 else "off", xalign=1)
         shown.add_css_class("numeric")
         top.append(name)
         top.append(shown)

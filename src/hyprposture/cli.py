@@ -10,7 +10,7 @@ import sys
 
 from hyprposture import __version__
 from hyprposture.config import socket_path
-from hyprposture.history import PERIODS, table
+from hyprposture.history import PERIODS, hours_table, table
 from hyprposture.ipc import ask
 from hyprposture.status import describe, headline
 
@@ -43,8 +43,15 @@ def main(argv: list[str] | None = None) -> int:
     status.add_argument("--waybar", action="store_true", help="JSON for a Waybar custom module")
     sub.add_parser("settings", help="open the settings window, with live meters")
     sub.add_parser("watch", help="print live measurements in the terminal")
-    stats = sub.add_parser("stats", help="time upright and slouching, by day, week, month or year")
-    stats.add_argument("--by", choices=PERIODS, default="day", help="what one row covers")
+    stats = sub.add_parser(
+        "stats", help="time upright and slouching, by hour, day, week, month or year"
+    )
+    stats.add_argument(
+        "--by",
+        choices=("hour", *PERIODS),
+        default="day",
+        help="what one row covers; hour shows today",
+    )
     stats.add_argument("--last", type=int, default=14, metavar="N", help="rows to show (14)")
     stats.add_argument("--json", action="store_true", help="every recorded day as JSON")
     stats.add_argument("--window", action="store_true", help="open the charts instead")
@@ -109,6 +116,8 @@ def main(argv: list[str] | None = None) -> int:
         pass  # the daemon has opened the window
     elif args.command == "stats" and args.json:
         print(json.dumps(reply["days"], indent=2))
+    elif args.command == "stats" and args.by == "hour":
+        print(hours_table(reply.get("hours", {})))
     elif args.command == "stats":
         print(table(reply["days"], args.by, max(1, args.last)))
     elif args.command == "calibrate":

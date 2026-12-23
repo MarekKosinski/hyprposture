@@ -7,7 +7,9 @@ from hyprposture.history import (
     History,
     aggregate,
     duration,
+    hours_table,
     period_of,
+    run_length,
     since,
     summary,
     table,
@@ -175,3 +177,96 @@ def test_since_totals_the_last_days_including_today():
     assert since(days, 7, TUE).watched == 900
     assert since(days, 30, TUE).watched == 1800
     assert since({}, 7, TUE).upright is None
+
+
+def test_today_is_also_kept_by_the_hour_and_survives_a_restart(tmp_path):
+    h = History(tmp_path / "h.json")
+    t = feed_hour(h, "good", 60, 0, hour=9)
+    t = feed_hour(h, "slouching", 30, t, hour=10)
+    feed_hour(h, "good", 30, t, hour=10)
+    h.save()
+    hours = History(tmp_path / "h.json").hours_today(MON)
+    assert list(hours) == ["09", "10"]
+    assert hours["09"]["watched"] == pytest.approx(60, abs=0.5)
+    assert hours["10"]["slouching"] == pytest.approx(30, abs=0.5)
+    assert hours["10"]["slouches"] == 1 and hours["10"]["neck"] == 1
+    assert h.today(MON).watched == pytest.approx(120, abs=0.5)  # the day total is unchanged
+
+
+def test_hours_start_afresh_on_a_new_day(tmp_path):
+    h = History(tmp_path / "h.json")
+    t = feed_hour(h, "good", 60, 0, hour=23)
+    assert h.hours_today(TUE) == {}  # nothing recorded on Tuesday yet
+    feed_hour(h, "good", 60, t, hour=0, day=TUE)
+    assert list(h.hours_today(TUE)) == ["00"]
+    assert h.hours_today(MON) == {}
+
+
+def test_unreadable_hours_do_not_lose_the_days(tmp_path):
+    h = History(tmp_path / "h.json")
+    feed_hour(h, "good", 60, 0, hour=9)
+    h.save()
+    (tmp_path / "h.hours.json").write_text("{broken")
+    again = History(tmp_path / "h.json")
+    assert again.hours_today(MON) == {} and again.today(MON).watched > 0
+
+
+def test_hours_table():
+    assert hours_table({}) == "Nothing recorded by the hour yet today."
+    text = hours_table(
+        {
+            "10": {"watched": 1800, "slouching": 180, "slouches": 2, "lean": 2},
+            "09": {"watched": 3600, "slouching": 0, "slouches": 0},
+            "11": {"watched": 0, "slouching": 0, "slouches": 0},
+        }
+    )
+    lines = text.splitlines()
+    assert lines[0].split() == [
+        "hour", "watched", "upright", "slouches", "per", "hour", "longest", "run", "mostly",
+    ]  # fmt: skip
+    assert lines[1].split() == ["09:00", "1", "h", "00", "min", "100%", "0", "0.0", "–"]
+    assert lines[2].split() == ["10:00", "30", "min", "90%", "2", "4.0", "–", "leaning", "in"]
+    assert len(lines) == 3  # an hour with nothing watched is left out
+
+
+def feed_hour(history, state, seconds, start, hour, day=MON, step=0.2):
+    t = start
+    for _ in range(round(seconds / step)):
+        t += step
+        history.record(state, t, day, cause="neck", hour=hour)
+    return t
+
+
+def test_longest_run_without_a_slouch_is_kept_per_day_and_hour(tmp_path):
+    h = History(tmp_path / "h.json")
+    t = feed_hour(h, "good", 100, 0, hour=9)
+    t = feed_hour(h, "slouching", 10, t, hour=9)
+    t = feed_hour(h, "good", 40, t, hour=9)
+    t = feed_hour(h, "away", 500, t, hour=9)  # being away does not end the run
+    t = feed_hour(h, "good", 30, t, hour=9)
+    feed_hour(h, "good", 200, t, hour=10)  # the same run, carried into the next hour
+    assert h.today(MON).best == pytest.approx(270, abs=1)
+    h.save()
+    hours = History(tmp_path / "h.json").hours_today(MON)
+    assert hours["09"]["best"] == pytest.approx(100, abs=1)
+    assert hours["10"]["best"] == pytest.approx(200, abs=1)
+    assert History(tmp_path / "h.json").today(MON).best == pytest.approx(270, abs=1)
+
+
+def test_a_run_counts_only_as_far_as_it_lies_in_the_day(tmp_path):
+    h = History(tmp_path / "h.json")
+    t = feed_hour(h, "good", 300, 0, hour=23)
+    feed_hour(h, "good", 60, t, hour=0, day=TUE)
+    assert h.today(MON).best == pytest.approx(300, abs=1)
+    assert h.today(TUE).best == pytest.approx(60, abs=1)
+
+
+def test_longest_run_of_a_period_is_the_longest_of_its_days():
+    days = {
+        "2026-12-21": {"watched": 600, "slouching": 0, "slouches": 0, "best": 400},
+        "2026-12-22": {"watched": 600, "slouching": 0, "slouches": 0, "best": 250},
+    }
+    assert aggregate(days, "week")["2026-W52"].best == 400
+    assert since(days, 2, TUE).best == 400
+    assert "6 min 40 s" in table(days, by="week")
+    assert [run_length(s) for s in (45, 185, 1800)] == ["45 s", "3 min 05 s", "30 min"]

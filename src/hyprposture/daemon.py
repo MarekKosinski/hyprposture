@@ -29,6 +29,7 @@ from hyprposture.history import History, summary
 from hyprposture.judge import AWAY, GOOD, SLOUCHING, UNCALIBRATED, Judge, Verdict
 from hyprposture.metrics import Posture
 from hyprposture.notify import notify
+from hyprposture.praise import Streak, praise
 from hyprposture.settings import SettingsWindow
 from hyprposture.stats_window import StatsWindow
 from hyprposture.tray import Tray
@@ -60,6 +61,7 @@ class Daemon:
         self._settings: SettingsWindow | None = None
         self._stats: StatsWindow | None = None
         self.history = History()
+        self._streak = Streak()
         self._preview_until = 0.0
 
     # -- lifecycle ---------------------------------------------------------
@@ -153,7 +155,7 @@ class Daemon:
 
     def handle(self, command: str) -> dict:
         if command == "stats":
-            return {"days": self.history.as_dict()}
+            return {"days": self.history.as_dict(), "hours": self.history.hours_today()}
         if command == "calibrate":
             self._calibrate()
         elif command in ("pause", "resume", "toggle"):
@@ -190,7 +192,7 @@ class Daemon:
 
     def _open_stats(self) -> None:
         if self._stats is None:
-            self._stats = StatsWindow(self.history.as_dict)
+            self._stats = StatsWindow(self.history.as_dict, self.history.hours_today)
             self._stats.connect("close-request", self._on_stats_closed)
         self._stats.present()
 
@@ -315,6 +317,11 @@ class Daemon:
         snapshot = self.snapshot()
         self.history.record(snapshot["state"], time.monotonic(), cause=snapshot["cause"])
         snapshot["today"] = summary(self.history.today())  # now includes this moment
+        reached = self._streak.update(
+            snapshot["state"], time.monotonic(), self.config.praise_every * 60
+        )
+        if reached:
+            notify(praise(reached))
         if self._tray:
             self._tray.update(snapshot["state"], status.headline(snapshot), snapshot["today"])
         if self._settings:

@@ -29,6 +29,7 @@ class Config:
     limits: Limits = field(default_factory=Limits)
     timing: Timing = field(default_factory=Timing)
     glow: Glow = field(default_factory=Glow)
+    praise_every: float = 5.0  # minutes of unbroken good posture per notification; 0 = off
 
 
 def render_config(config: Config) -> str:
@@ -63,6 +64,10 @@ def render_config(config: Config) -> str:
             line("color", f"#{red:02x}{green:02x}{blue:02x}"),
             line("strength", glow.strength, "0..1, how visible the glow is"),
             line("width", glow.width, "glow depth as a fraction of the screen height"),
+            "",
+            "[praise]",
+            "# A notification each time you have sat well this long without a slouch.",
+            line("every", config.praise_every, "minutes; 0 turns it off"),
             "",
         ]
     )
@@ -146,6 +151,7 @@ def parse_config(text: str) -> Config:
     camera = data.get("camera", {})
     detection = data.get("detection", {})
     glow = data.get("glow", {})
+    praise = data.get("praise", {})
     defaults = Config()
 
     device = camera.get("device", defaults.device)
@@ -171,6 +177,7 @@ def parse_config(text: str) -> Config:
             strength=_number(glow, "glow", "strength", defaults.glow.strength, 0, 1),
             width=_number(glow, "glow", "width", defaults.glow.width, 0.005, 0.5),
         ),
+        praise_every=_number(praise, "praise", "every", defaults.praise_every, 0, 1440),
     )
 
 

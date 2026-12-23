@@ -53,7 +53,7 @@ hyprposture calibrate    # sit upright, hold still ~5 s (edges glow blue)
 hyprposture status       # good / slouching / away / paused …
 hyprposture settings     # sliders for every limit, with live meters
 hyprposture watch        # live numbers in the terminal
-hyprposture stats        # time upright and slouching (--by week|month|year, --window)
+hyprposture stats        # time upright and slouching (--by hour|week|month|year, --window)
 hyprposture doctor       # check camera, compositor, tray and install
 hyprposture pause        # stop and release the webcam (e.g. for a video call)
 hyprposture resume
@@ -107,14 +107,17 @@ hyprposture keeps a small per-day record of how long it watched you, how much
 of that you were slouching, how often the warning came on and why.
 
 - **Statistics…** in the tray menu (or `hyprposture stats --window`) opens
-  charts of time upright, slouches per hour and hours watched, by day, week,
-  month or year, with headline figures for today, the last 7 and 30 days and
-  all time. Hover a bar for the details.
+  charts of time upright, slouches per hour, longest run without a slouch and
+  hours watched, for today hour by hour or by day, week, month or year, with
+  headline figures for today, the last 7 and 30 days and all time. Hover a bar
+  for the details.
 - `hyprposture stats --by month` prints the same as a table; `--last N` sets
-  how many rows, `--json` dumps every recorded day.
+  how many rows, `--json` dumps every recorded day. `--by hour` shows today
+  hour by hour.
 
-The record lives in `~/.local/state/hyprposture/history.json`. Only these
-totals are stored, never images.
+The record lives in `~/.local/state/hyprposture/history.json`, with today's
+hours next to it in `history.hours.json`. Only these totals are stored, never
+images.
 
 ## Configure
 
@@ -142,7 +145,14 @@ release = 1             # seconds of good posture before it fades
 color = "#e6331a"
 strength = 0.5          # 0..1, how visible the glow is
 width = 0.06            # glow depth as a fraction of the screen height
+
+[praise]
+every = 5               # minutes; 0 turns it off
 ```
+
+Praise is a notification each time you have sat well for that long without a
+slouch: after 5 minutes, 10, 15 and so on. Stepping away or pausing does
+not end the run; the next slouch does.
 
 Set a check to `0` to turn it off. Your calibrated posture is stored in
 `~/.local/state/hyprposture/baseline.toml`.
